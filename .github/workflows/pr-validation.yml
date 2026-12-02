@@ -42,7 +42,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install PyYAML
-        run: python3 -m pip install --quiet pyyaml
+        run: python3 -m pip install --quiet --disable-pip-version-check 'pyyaml==6.0.2'
       - name: Gate
         run: python3 scripts/tdd_gate.py
 
