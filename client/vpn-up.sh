@@ -189,11 +189,17 @@ else
   echo "warning: resolution failed after the DNS switch; reverted to the host resolvers" >&2
 fi
 
-# --- 7. arm the leak guard ------------------------------------------------
-# Enabling a block-all firewall is the one step that can take the network away,
-# so it is verified immediately: if egress does not survive, the guard is
-# flushed before this script reports success.
-if [ "${KILL_SWITCH:-1}" = "1" ]; then
+# --- 7. arm the leak guard (OPT-IN, off by default) -----------------------
+# The guard has failed to arm three times for three different reasons and, in
+# one case, took the tunnel down with it. It is off by default until someone can
+# reproduce and test a failure safely on a network where losing connectivity is
+# cheap. Set KILL_SWITCH=1 to try it.
+#
+# The tunnel itself fails closed: while the interface exists, routes send
+# everything into it, so a dead transport blackholes rather than leaks. The guard
+# only closes the narrower window where the interface is gone but the host is
+# still online.
+if [ "${KILL_SWITCH:-0}" = "1" ]; then
   resolver_args=""
   for ns in $(scutil --dns 2>/dev/null | sed -n 's/.*nameserver\[[0-9]*\] : //p' |
               grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | sort -u); do

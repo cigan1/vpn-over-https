@@ -63,6 +63,11 @@ Four design notes that are not obvious and cost real debugging time:
   connections to a new host, then 0.35s. The client runs with
   `--connection-min-idle` and waits for the pool during bring-up, which moved
   the first connection to 0.11s.
+- **The leak guard is opt-in for a reason.** It has failed to arm three
+  separate ways and once took the tunnel with it, so `vpn-up.sh` no longer arms
+  it. The tunnel already fails closed while its interface exists; the guard only
+  closes the window where the interface is gone but the host is still online.
+  Treat `2 OF 3` in the widget as the accurate reading.
 - **DNS must not depend on the tunnel to bootstrap.** Resolver addresses are
   pinned to the physical gateway for the tunnel's lifetime, and the resolver is
   switched only after the handshake. Without that, lookups fail during bring-up,
@@ -175,7 +180,7 @@ kill switch will close that gap; until it exists, do not rely on this for IPv6 p
 | DNS snapshot and exact restore | Implemented and tested |
 | Teardown that cannot strand the host | Implemented, unit tested, mutation checked |
 | IPv6 leak | Blocked by pf rule and by disabling IPv6 per service while up |
-| pf leak guard loaded by default | Not yet — ruleset is generated and tested, loading is opt-in |
+| pf leak guard | **Off by default and experimental.** The ruleset is generated and tested, but arming it has failed repeatedly under a live tunnel; `KILL_SWITCH=1` opts in |
 | DNS and IPv6 restored exactly, verified by read-back | Working, verified on a real Mac |
 | macOS menu bar widget | Working — lives only while the tunnel is up |
 | Community files, CI, Scorecard | `LICENSE`, `MAINTAINERS.md` |
