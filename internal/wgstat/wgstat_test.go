@@ -1,0 +1,90 @@
+package wgstat
+
+import "testing"
+
+func TestParseTransferReadsTwoByteCounts(t *testing.T) {
+	rx, tx, err := ParseTransfer("31184\t6800\n")
+	if err != nil {
+		t.Fatalf("ParseTransfer: %v", err)
+	}
+	if rx != 31184 || tx != 6800 {
+		t.Errorf("got rx=%d tx=%d, want 31184/6800", rx, tx)
+	}
+}
+
+func TestParseTransferHandlesZero(t *testing.T) {
+	rx, tx, err := ParseTransfer("0\t0")
+	if err != nil {
+		t.Fatalf("ParseTransfer: %v", err)
+	}
+	if rx != 0 || tx != 0 {
+		t.Errorf("got %d/%d, want 0/0", rx, tx)
+	}
+}
+
+func TestParseTransferRejectsShortOutput(t *testing.T) {
+	if _, _, err := ParseTransfer("12345"); err == nil {
+		t.Error("expected an error for a single field")
+	}
+}
+
+func TestParseHandshakeReadsTimestamp(t *testing.T) {
+	got, err := ParseHandshake("1796173444")
+	if err != nil {
+		t.Fatalf("ParseHandshake: %v", err)
+	}
+	if got != 1796173444 {
+		t.Errorf("got %d", got)
+	}
+}
+
+func TestParseHandshakeZeroMeansNever(t *testing.T) {
+	got, err := ParseHandshake("0")
+	if err != nil {
+		t.Fatalf("ParseHandshake: %v", err)
+	}
+	if got != 0 {
+		t.Errorf("got %d, want 0", got)
+	}
+}
+
+// The regression: the pretty line puts the number before the word "received",
+// so a "received: N" regex silently reads zero on a busy tunnel.
+func TestParseHumanTransferReadsNumberBeforeTheWord(t *testing.T) {
+	rx, tx, err := ParseHumanTransfer("  transfer: 31.22 MiB received, 6.79 MiB sent\n")
+	if err != nil {
+		t.Fatalf("ParseHumanTransfer: %v", err)
+	}
+	if rx == 0 {
+		t.Error("received parsed as zero on a line that reports 31.22 MiB")
+	}
+	rxValue := 31.22 * 1024 * 1024
+	wantRx := uint64(rxValue)
+	if rx != wantRx {
+		t.Errorf("rx=%d, want %d", rx, wantRx)
+	}
+	txValue := 6.79 * 1024 * 1024
+	wantTx := uint64(txValue)
+	if tx != wantTx {
+		t.Errorf("tx=%d, want %d", tx, wantTx)
+	}
+}
+
+func TestParseHumanTransferReadsBytesAndKilobytes(t *testing.T) {
+	rx, tx, err := ParseHumanTransfer("transfer: 148 B received, 1.5 KiB sent")
+	if err != nil {
+		t.Fatalf("ParseHumanTransfer: %v", err)
+	}
+	if rx != 148 {
+		t.Errorf("rx=%d, want 148", rx)
+	}
+	if tx != 1536 {
+		t.Errorf("tx=%d, want 1536", tx)
+	}
+}
+
+func TestParseHumanTransferRejectsMissingLine(t *testing.T) {
+	if _, _, err := ParseHumanTransfer("interface: utun9\n"); err == nil {
+		t.Error("expected an error when no transfer line exists")
+	}
+}

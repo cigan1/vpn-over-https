@@ -17,6 +17,7 @@ import (
 	"github.com/cigan1/vpn-over-https/internal/dnsstate"
 	"github.com/cigan1/vpn-over-https/internal/leakguard"
 	"github.com/cigan1/vpn-over-https/internal/teardown"
+	"github.com/cigan1/vpn-over-https/internal/wgstat"
 )
 
 const version = "0.1.0"
@@ -34,6 +35,8 @@ func main() {
 		err = cmdDNS(os.Args[2:])
 	case "teardown":
 		err = cmdTeardown(os.Args[2:])
+	case "wgstat":
+		err = cmdWgstat(os.Args[2:])
 	case "version":
 		fmt.Println(version)
 	case "-h", "--help", "help":
@@ -194,5 +197,35 @@ func cmdTeardown(args []string) error {
 		}
 		fmt.Printf("%s  # %s\n", line, s.Why)
 	}
+	return nil
+}
+
+func cmdWgstat(args []string) error {
+	fs := flag.NewFlagSet("wgstat", flag.ContinueOnError)
+	iface := fs.String("iface", "", "tunnel interface")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *iface == "" {
+		return fmt.Errorf("wgstat needs --iface")
+	}
+	wg := "/opt/homebrew/bin/wg"
+	xfer, err := exec.Command(wg, "show", *iface, "transfer").CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("wgstat: %w", err)
+	}
+	rx, tx, err := wgstat.ParseTransfer(string(xfer))
+	if err != nil {
+		return err
+	}
+	hs, err := exec.Command(wg, "show", *iface, "latest-handshakes").CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("wgstat: %w", err)
+	}
+	ts, err := wgstat.ParseHandshake(string(hs))
+	if err != nil {
+		return err
+	}
+	fmt.Printf("received=%d sent=%d handshake=%d\n", rx, tx, ts)
 	return nil
 }

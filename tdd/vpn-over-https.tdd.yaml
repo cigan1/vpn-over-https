@@ -782,6 +782,46 @@ requirements:
         red_verified: 2026-12-01
         tags: [rollback, ipv4]
 
+
+  - id: REQ-020
+    text: "The client never reports a missing handshake while traffic has flowed, because WireGuard prints the byte count before the word received."
+    priority: P0
+    prd_ref: "§5 Reconnect after an outage"
+    scenarios:
+      - id: SC-020-a
+        level: unit
+        title: Machine-readable transfer output is parsed
+        given: the output of wg show utun9 transfer as two byte counts
+        when: it is parsed
+        then: received and sent bytes are returned
+        oracle: 'rx == 31184 and tx == 6800'
+        status: green
+        test_ref: internal/wgstat/wgstat_test.go::TestParseTransferReadsTwoByteCounts
+        red_verified: 2026-12-02
+        tags: [wgstat, verification]
+      - id: SC-020-b
+        level: unit
+        title: A busy tunnel never parses as zero
+        given: the pretty line transfer 31.22 MiB received 6.79 MiB sent
+        when: it is parsed as a fallback
+        then: received is non-zero and equals the reported size
+        oracle: 'rx == uint64(31.22 * 1024 * 1024)'
+        status: green
+        test_ref: internal/wgstat/wgstat_test.go::TestParseHumanTransferReadsNumberBeforeTheWord
+        red_verified: 2026-12-02
+        tags: [wgstat, regression]
+      - id: SC-020-c
+        level: unit
+        title: A zero timestamp means no handshake yet
+        given: the output 0 from latest-handshakes
+        when: it is parsed
+        then: the result is zero and no error
+        oracle: 'timestamp == 0 and err == nil'
+        status: green
+        test_ref: internal/wgstat/wgstat_test.go::TestParseHandshakeZeroMeansNever
+        red_verified: 2026-12-02
+        tags: [wgstat, verification]
+
 open_questions:
   - id: OQ-001
     text: The PRD does not state the maximum retry count before the loop reports failed; A-008 gives a schedule but no terminal attempt count. The artifact assumes 8 attempts before reporting failed and continuing at 300 second intervals.

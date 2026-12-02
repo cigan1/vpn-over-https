@@ -2,12 +2,12 @@
 # Bring the VPN up.
 #
 # Order matters:
-#   1. snapshot host DNS and IPv6 state, so down.sh can put the machine back
-#   2. pin the endpoint IP to the physical gateway BEFORE routes change
+#   1. snapshot host DNS and IPv6, so the host can be restored exactly
+#   2. pin the endpoint to the physical gateway before the default route moves
 #   3. start the transport, then WireGuard, then verify
 #
-# It never reports success on a guess: the only success line is printed after
-# the observed egress address matches the expected one.
+# Every failure path runs the full teardown, not just `wg-quick down`: a start
+# that fails must not leave DNS or IPv6 altered.
 set -u
 . "$(dirname "$0")/lib.sh"
 need_root
@@ -20,9 +20,9 @@ fi
 
 # --- 1. snapshot host state ------------------------------------------------
 if [ -x "$VPNCTL" ]; then
-  svc_args=""
-  for s in $(services); do svc_args="$svc_args --service \"$s\""; done
-  eval "$VPNCTL dns save --out \"$DNS_SNAPSHOT\" $svc_args" || echo "warning: could not snapshot DNS" >&2
+  set -- dns save --out "$DNS_SNAPSHOT"
+  for s in $(services); do set -- "$@" --service "$s"; done
+  "$VPNCTL" "$@" || echo "warning: could not snapshot DNS" >&2
 else
   echo "warning: $VPNCTL missing; DNS cannot be snapshotted" >&2
 fi
@@ -32,8 +32,8 @@ for s in $(services); do
   mode=$(ipv6_mode "$s")
   [ -n "$mode" ] || continue
   printf '%s\t%s\n' "$s" "$mode" >> "$IPV6_SNAPSHOT"
-  # No IPv6 path exists through the gateway, so carrying it blackholes and
-  # leaving it on leaks. Switch it off for the duration instead.
+  # There is no IPv6 path through the gateway: carrying it blackholes, leaving
+  # it on leaks. Switch it off for the duration and restore it on the way down.
   [ "$mode" = "automatic" ] && networksetup -setv6off "$s" 2>/dev/null || true
 done
 
@@ -51,12 +51,16 @@ echo "$GW" > "$STATE_DIR/gateway"
   wss://vpn.emcognito.com:443 > "$STATE_DIR/wstunnel.log" 2>&1 &
 echo $! > "$PIDFILE"
 sleep 3
-kill -0 "$(cat "$PIDFILE")" 2>/dev/null || { tail -5 "$STATE_DIR/wstunnel.log" >&2; die "transport failed to start"; }
+kill -0 "$(cat "$PIDFILE")" 2>/dev/null || {
+  tail -5 "$STATE_DIR/wstunnel.log" >&2
+  teardown_now
+  die "transport failed to start"
+}
 
 # --- 4. wireguard ----------------------------------------------------------
-"$WG_QUICK" up "$CONF" || die "wg-quick up failed"
+"$WG_QUICK" up "$CONF" || { teardown_now; die "wg-quick up failed"; }
 
-IFACE=$(vpn_iface) || { "$WG_QUICK" down "$CONF" 2>/dev/null || true; die "tunnel interface not found"; }
+IFACE=$(vpn_iface) || { teardown_now; die "tunnel interface not found"; }
 echo "tunnel interface: $IFACE"
 
 printf 'waiting for handshake'
@@ -69,16 +73,16 @@ if [ "$i" -ge 25 ]; then
   echo
   "$WG" show "$IFACE" >&2
   tail -5 "$STATE_DIR/wstunnel.log" >&2
-  "$WG_QUICK" down "$CONF" 2>/dev/null || true
-  die "no handshake after 25s; tunnel torn down"
+  teardown_now
+  die "no handshake after 25s"
 fi
 
 # --- 5. prove it -----------------------------------------------------------
 EGRESS=$(curl -4 -s --max-time 15 https://api.ipify.org)
 echo "egress: ${EGRESS:-<empty>}"
 if [ "$EGRESS" != "$EXPECTED_IP" ]; then
-  "$WG_QUICK" down "$CONF" 2>/dev/null || true
-  die "egress is ${EGRESS:-unknown}, expected $EXPECTED_IP; tunnel torn down"
+  teardown_now
+  die "egress is ${EGRESS:-unknown}, expected $EXPECTED_IP"
 fi
 echo "OK - IPv4 leaves through $EXPECTED_IP"
 echo "off: sudo $(dirname "$0")/vpn-down.sh"

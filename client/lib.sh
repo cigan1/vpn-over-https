@@ -1,9 +1,9 @@
 #!/bin/sh
 # Shared helpers for the macOS client scripts.
 #
-# Every wg command needs sudo: `wg show` cannot read a wireguard-go interface
-# as a normal user, and a silent empty result there is what previously made
-# down.sh skip the teardown and leave the split routes behind.
+# Every wg command here needs root: `wg show` cannot read a wireguard-go
+# interface as a normal user, and a silent empty result there is what previously
+# made the teardown skip itself and leave the host without IPv4.
 set -u
 
 VPN_DIR="${VPN_DIR:-$HOME/.vpn-over-https}"
@@ -35,16 +35,47 @@ vpn_iface() {
   return 1
 }
 
+# vpn_received prints bytes received on an interface.
+#
+# Uses the machine-readable subcommand. The pretty output reads
+# "31.22 MiB received", so parsing for "received: N" silently yields zero on a
+# healthy tunnel - which is exactly how a working connection got torn down.
 vpn_received() {
-  "$WG" show "$1" 2>/dev/null | sed -n 's/.*received: \([0-9]*\).*/\1/p'
+  if [ -x "$VPNCTL" ]; then
+    "$VPNCTL" wgstat --iface "$1" 2>/dev/null | sed -n 's/^received=\([0-9]*\).*/\1/p'
+  else
+    "$WG" show "$1" transfer 2>/dev/null | awk '{print $1}'
+  fi
 }
 
-# services lists macOS network services without the header line.
 services() {
   networksetup -listallnetworkservices 2>/dev/null | tail -n +2 | sed 's/^\*//' | sed '/^$/d'
 }
 
-# ipv6_mode prints "automatic", "off" or "manual" for a service.
 ipv6_mode() {
   networksetup -getinfo "$1" 2>/dev/null | awk -F': ' '/^IPv6:/{print tolower($2)}'
+}
+
+# teardown_now restores the host. Used by the down path and by every failure
+# path in the up script, so a failed start cannot leave DNS or IPv6 altered.
+teardown_now() {
+  iface=$(vpn_iface 2>/dev/null || true)
+  if [ -x "$VPNCTL" ]; then
+    if [ -n "${iface:-}" ]; then
+      plan=$("$VPNCTL" teardown --state "$STATE_DIR" --endpoint "$EXPECTED_IP" \
+        --config "$CONF" --iface "$iface")
+    else
+      plan=$("$VPNCTL" teardown --state "$STATE_DIR" --endpoint "$EXPECTED_IP" \
+        --config "$CONF")
+    fi
+    eval "$plan"
+  else
+    echo "warning: $VPNCTL missing, using the built-in teardown" >&2
+    "$WG_QUICK" down "$CONF" 2>/dev/null || true
+    /sbin/route -n delete -inet 0.0.0.0/1 2>/dev/null || true
+    /sbin/route -n delete -inet 128.0.0.0/1 2>/dev/null || true
+    /sbin/route -n delete -inet "$EXPECTED_IP" 2>/dev/null || true
+    [ -f "$PIDFILE" ] && { kill "$(cat "$PIDFILE")" 2>/dev/null || true; rm -f "$PIDFILE"; }
+    pkill -x wstunnel 2>/dev/null || true
+  fi
 }

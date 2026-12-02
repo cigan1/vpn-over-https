@@ -9,11 +9,11 @@
 
 | Level | Scenarios | red | green | blocked | obsolete |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| unit | 48 | 38 | 10 | 0 | 0 |
+| unit | 51 | 38 | 13 | 0 | 0 |
 | integration | 6 | 6 | 0 | 0 | 0 |
 | contract | 5 | 5 | 0 | 0 | 0 |
 | acceptance | 2 | 2 | 0 | 0 | 0 |
-| **total** | **61** | 51 | 10 | 0 | 0 |
+| **total** | **64** | 51 | 13 | 0 | 0 |
 
 ## Non-goals
 
@@ -613,3 +613,31 @@
 - **Then** the returned plan equals the normal teardown plan
 - **Oracle:** rollback plan contains route deletion, DNS restore and transport stop
 - **Test:** `internal/teardown/teardown_test.go::TestRollbackPlanIsTheTeardownPlan`
+
+### REQ-020 — The client never reports a missing handshake while traffic has flowed, because WireGuard prints the byte count before the word received.
+
+**Priority:** P0 · **Type:** functional · **PRD:** §5 Reconnect after an outage
+
+#### SC-020-a — Machine-readable transfer output is parsed  `unit` `green`
+
+- **Given** the output of wg show utun9 transfer as two byte counts
+- **When** it is parsed
+- **Then** received and sent bytes are returned
+- **Oracle:** rx == 31184 and tx == 6800
+- **Test:** `internal/wgstat/wgstat_test.go::TestParseTransferReadsTwoByteCounts`
+
+#### SC-020-b — A busy tunnel never parses as zero  `unit` `green`
+
+- **Given** the pretty line transfer 31.22 MiB received 6.79 MiB sent
+- **When** it is parsed as a fallback
+- **Then** received is non-zero and equals the reported size
+- **Oracle:** rx == uint64(31.22 * 1024 * 1024)
+- **Test:** `internal/wgstat/wgstat_test.go::TestParseHumanTransferReadsNumberBeforeTheWord`
+
+#### SC-020-c — A zero timestamp means no handshake yet  `unit` `green`
+
+- **Given** the output 0 from latest-handshakes
+- **When** it is parsed
+- **Then** the result is zero and no error
+- **Oracle:** timestamp == 0 and err == nil
+- **Test:** `internal/wgstat/wgstat_test.go::TestParseHandshakeZeroMeansNever`
