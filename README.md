@@ -50,6 +50,8 @@ Two design notes that are not obvious and cost real debugging time:
 
 - The Caddy matcher must be **path only**. Adding `header Connection *Upgrade*` conditions
   silently returns 404 to `wstunnel`'s upgrade.
+- `wg-quick` sets DNS on every network service and does not restore it on `wg-quick down`;
+  three services were left on `1.1.1.1` after a verified run. Do not hand DNS to `wg-quick`.
 - `wg-quick` adds a host route for the WireGuard endpoint. With a loopback endpoint that
   route points at the LAN gateway, and with catch-all `AllowedIPs` the tunnel's own TCP
   transport then loops and times out. The client must re-point `127.0.0.1` at `lo0` and pin
