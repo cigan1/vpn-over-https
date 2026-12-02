@@ -4,12 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
+
+	"github.com/cigan1/vpn-over-https/internal/leakguard"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -51,9 +55,15 @@ func (c *Collector) Collect(ctx context.Context) Snapshot {
 	in.EgressIP, in.EgressChecked = c.cachedEgress(ctx, now)
 	in.Protection = c.readProtection(ctx, iface)
 
+	// Run the two latency probes concurrently: one is a lossy ICMP round trip
+	// and the other is a TCP handshake, and they have nothing to do with each
+	// other. Sequentially they add up to the worst case.
 	if iface != "" {
-		in.LatencyMs = c.ping(ctx, "1.1.1.1")
-		in.EndpointLatencyMs = c.ping(ctx, c.ExpectedEgress)
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() { defer wg.Done(); in.LatencyMs = c.ping(ctx, "1.1.1.1") }()
+		go func() { defer wg.Done(); in.EndpointLatencyMs = c.tcpLatency(c.ExpectedEgress, 443) }()
+		wg.Wait()
 	}
 
 	return Derive(in)
@@ -222,7 +232,7 @@ func (c *Collector) cachedEgress(ctx context.Context, now time.Time) (string, ti
 func (c *Collector) fetchEgress(ctx context.Context) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "curl", "-4", "-s", "--max-time", "4", "https://api.ipify.org").Output()
+	out, err := exec.CommandContext(ctx, "curl", "-4", "-s", "--max-time", "8", "https://api.ipify.org").Output()
 	if err != nil {
 		return "", err
 	}
@@ -236,23 +246,56 @@ func (c *Collector) fetchEgress(ctx context.Context) (string, error) {
 // readProtection reports what the client believes is enforced.
 func (c *Collector) readProtection(ctx context.Context, iface string) Protection {
 	var p Protection
-
-	// Kill switch: an anchor with rules loaded.
-	if out, err := exec.CommandContext(ctx, "pfctl", "-a", "com.vpnoverhttps.leakguard", "-sr").Output(); err == nil {
-		p.KillSwitch = strings.TrimSpace(string(out)) != ""
-	}
-
-	// IPv6 block: read the live setting rather than inferring it from a state
-	// file, which teardown removes and which therefore lied about the guard.
-	if out, err := exec.CommandContext(ctx, "networksetup", "-getinfo", "Wi-Fi").Output(); err == nil {
-		p.IPv6Blocked = strings.Contains(string(out), "IPv6: Off")
-	}
-
-	// DNS override: the tunnel resolver is currently installed.
-	if out, err := exec.CommandContext(ctx, "networksetup", "-getdnsservers", "Wi-Fi").Output(); err == nil {
-		p.DNSOverridden = strings.Contains(string(out), "1.1.1.1")
-	}
+	// Both networksetup calls cost ~110ms each and are independent.
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		// Reading pf needs root, which the widget does not have; the armed
+		// record is what an unprivileged reader can honestly observe.
+		//
+		// The script records it under the client's state directory, while the
+		// widget keeps its own cache elsewhere. Checking only one of them made
+		// the guard look disarmed while it was actually loaded.
+		p.KillSwitch = leakguard.ReadMark(c.StateDir) != nil
+		if !p.KillSwitch {
+			if home, err := os.UserHomeDir(); err == nil {
+				p.KillSwitch = leakguard.ReadMark(filepath.Join(home, ".vpn-over-https", "state")) != nil
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		if out, err := exec.CommandContext(ctx, "networksetup", "-getinfo", "Wi-Fi").Output(); err == nil {
+			p.IPv6Blocked = strings.Contains(string(out), "IPv6: Off")
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		if out, err := exec.CommandContext(ctx, "networksetup", "-getdnsservers", "Wi-Fi").Output(); err == nil {
+			p.DNSOverridden = strings.Contains(string(out), "1.1.1.1")
+		}
+	}()
+	wg.Wait()
 	return p
+}
+
+// tcpLatency times a TCP handshake to host:port.
+//
+// ICMP is the wrong probe for the endpoint: the gateway only accepts 443, so a
+// ping waits out its full timeout on every single collection. A connect also
+// measures the path that actually carries the tunnel.
+func (c *Collector) tcpLatency(host string, port int) int64 {
+	if host == "" {
+		return 0
+	}
+	start := time.Now()
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort(host, strconv.Itoa(port)), 800*time.Millisecond)
+	if err != nil {
+		return 0
+	}
+	_ = conn.Close()
+	return time.Since(start).Milliseconds()
 }
 
 var pingTimeRE = regexp.MustCompile(`time=([0-9.]+)`)

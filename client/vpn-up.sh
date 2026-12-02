@@ -107,6 +107,38 @@ if [ "$EGRESS" != "$EXPECTED_IP" ]; then
   teardown_now
   die "egress is ${EGRESS:-unknown}, expected $EXPECTED_IP"
 fi
+# --- 6. arm the leak guard ------------------------------------------------
+# Enabling a block-all firewall is the one step that can take the network away,
+# so it is verified immediately: if egress does not survive, the guard is
+# flushed before this script reports success.
+if [ "${KILL_SWITCH:-1}" = "1" ]; then
+  if "$VPNCTL" leakguard enable --iface "$IFACE" --endpoint "$EXPECTED_IP" --state "$STATE_DIR"; then
+    sleep 1
+    # Verify with a direct probe and retry: this network drops the occasional
+    # connection for ten seconds, and flushing a working guard over a transient
+    # is worse than taking twenty seconds to be sure.
+    AFTER=""
+    attempt=0
+    while [ $attempt -lt 4 ]; do
+      AFTER=$(curl -4 -sS --max-time 10 https://api.ipify.org 2>/dev/null || true)
+      [ "$AFTER" = "$EXPECTED_IP" ] && break
+      attempt=$((attempt+1))
+      [ $attempt -lt 4 ] && { printf '  egress check retry %s\n' "$attempt"; sleep 3; }
+    done
+    if [ "$AFTER" = "$EXPECTED_IP" ]; then
+      echo "kill switch: armed"
+    else
+      # The tunnel was working before the guard was armed, so flush the guard
+      # and leave the tunnel up: losing a working connection to a failed
+      # hardening step is the wrong trade.
+      "$VPNCTL" leakguard disable --state "$STATE_DIR" || true
+      echo "warning: kill switch blocked egress (got ${AFTER:-unknown}); guard flushed, tunnel left up" >&2
+    fi
+  else
+    echo "warning: kill switch could not be armed" >&2
+  fi
+fi
+
 echo "egress: $EGRESS"
 echo "OK - IPv4 leaves through $EXPECTED_IP"
 # The widget exists for the tunnel: show it only once the tunnel is proven up.

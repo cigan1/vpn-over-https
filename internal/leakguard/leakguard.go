@@ -23,6 +23,10 @@ type Config struct {
 	// BlockIPv6 drops all IPv6 egress. The reference gateway has no IPv6
 	// path, so carrying ::/0 blackholes it and omitting it leaks it.
 	BlockIPv6 bool
+	// AllowLAN keeps local subnets and link-local reachable. Without it a kill
+	// switch silently breaks printers, AirDrop and SSH to a machine on the same
+	// network, which users read as the network being broken.
+	AllowLAN bool
 }
 
 // Render returns a pf ruleset suitable for an anchor.
@@ -53,6 +57,14 @@ func Render(c Config) (string, error) {
 	b.WriteString("# Everything routed into the tunnel is allowed.\n")
 	fmt.Fprintf(&b, "pass out quick on %s all\n", c.TunnelIface)
 
+	if c.AllowLAN {
+		b.WriteString("# Local networks are not an internet leak; keep them working.\n")
+		for _, net := range []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"} {
+			fmt.Fprintf(&b, "pass out quick inet to %s\n", net)
+		}
+		b.WriteString("pass out quick inet6 to fe80::/10\n")
+	}
+
 	b.WriteString("# The transport itself must reach the HTTPS endpoint.\n")
 	fmt.Fprintf(&b, "pass out quick inet proto tcp to %s port %d\n", c.EndpointIP, c.EndpointPort)
 
@@ -69,8 +81,14 @@ func Render(c Config) (string, error) {
 	return b.String(), nil
 }
 
-// Anchor is the pf anchor name the ruleset is loaded into.
-const Anchor = "com.vpnoverhttps.leakguard"
+// Anchor is the pf anchor the ruleset is loaded into.
+//
+// macOS only evaluates anchors matched by `anchor "com.apple/*"` in
+// /etc/pf.conf, so a name outside that namespace is loaded and never consulted
+// — which is why the previous version reported "not armed" no matter what.
+// Living under com.apple/ hooks into the existing anchor point without editing
+// a system file that an OS update would overwrite.
+const Anchor = "com.apple/vpnoverhttps"
 
 func sortedCopy(in []string) []string {
 	out := append([]string(nil), in...)

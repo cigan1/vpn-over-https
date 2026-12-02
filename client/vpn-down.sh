@@ -13,6 +13,10 @@ set -u
 . "$(dirname "$0")/lib.sh"
 need_root
 
+# Flush the guard first: while it is armed, a half-torn-down routing table is
+# exactly when a block-all is most likely to strand the machine.
+"$VPNCTL" leakguard disable --state "$STATE_DIR" >/dev/null 2>&1 || true
+
 teardown_now
 
 # Let anything the tunnel left running settle, then put DNS back for the last

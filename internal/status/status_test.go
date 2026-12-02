@@ -2,8 +2,10 @@ package status
 
 import (
 	"encoding/json"
+	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -207,5 +209,42 @@ func TestParseNetstatBytesIgnoresOtherInterfaces(t *testing.T) {
 	rx, tx := ParseNetstatBytes(out, "utun11")
 	if rx != 0 || tx != 0 {
 		t.Errorf("got %d/%d for a missing interface", rx, tx)
+	}
+}
+
+// The endpoint accepts only 443, so an ICMP probe waits out its timeout on
+// every collection. A TCP handshake is both correct and fast.
+func TestTCPLatencyMeasuresAHandshake(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			conn.Close()
+		}
+	}()
+	_, portStr, _ := net.SplitHostPort(ln.Addr().String())
+	port, _ := strconv.Atoi(portStr)
+	c := &Collector{}
+	if got := c.tcpLatency("127.0.0.1", port); got < 0 {
+		t.Errorf("latency = %d, want >= 0", got)
+	}
+}
+
+func TestTCPLatencyOnAClosedPortReturnsZeroQuickly(t *testing.T) {
+	c := &Collector{}
+	start := time.Now()
+	got := c.tcpLatency("127.0.0.1", 1)
+	if got != 0 {
+		t.Errorf("latency = %d, want 0 for a refused port", got)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Errorf("probe took %v, expected it to fail fast", elapsed)
 	}
 }

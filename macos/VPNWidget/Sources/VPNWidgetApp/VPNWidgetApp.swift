@@ -64,6 +64,7 @@ final class StatusModel: ObservableObject {
     private let probe = Probe()
     private var timer: Timer?
     private var downStreak = 0
+    private var inFlight = false
 
     /// 6 polls at 5s: long enough to ride out a reconnect, short enough that a
     /// finished session does not leave a stale icon behind.
@@ -79,8 +80,22 @@ final class StatusModel: ObservableObject {
 
     func refresh() { tick() }
 
+    /// Collect off the main actor. Running the probe inline blocked the popover
+    /// from appearing until every subprocess had returned.
     private func tick() {
-        let next = probe.load()
+        guard !inFlight else { return }
+        inFlight = true
+        Task.detached(priority: .utility) { [probe] in
+            let next = probe.load()
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.inFlight = false
+                self.apply(next)
+            }
+        }
+    }
+
+    private func apply(_ next: VPNStatus?) {
         status = next
         ageText = next == nil ? "no data" : "live"
 
@@ -132,9 +147,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if popover.isShown {
             popover.performClose(nil)
         } else {
-            model.refresh()
+            // Show first with whatever is on screen, then refresh behind it.
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             popover.contentViewController?.view.window?.makeKey()
+            model.refresh()
         }
     }
 

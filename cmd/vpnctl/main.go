@@ -41,6 +41,8 @@ func main() {
 		err = cmdTeardown(os.Args[2:])
 	case "status":
 		err = cmdStatus(os.Args[2:])
+	case "leakguard":
+		err = cmdLeakguard(os.Args[2:])
 	case "wgstat":
 		err = cmdWgstat(os.Args[2:])
 	case "version":
@@ -62,12 +64,16 @@ func usage() {
 	fmt.Fprint(os.Stderr, `vpnctl `+version+`
 
 Usage:
-  vpnctl ruleset --iface NAME --endpoint IP [--port N] [--proxy HOST:PORT ...] [--no-ipv6-block]
+  vpnctl status [--out FILE] [--state DIR] [--expected-egress IP]
+  vpnctl leakguard enable --iface NAME --endpoint IP --state DIR [--proxy HOST:PORT ...] [--no-lan]
+  vpnctl leakguard disable --state DIR
+  vpnctl leakguard status --state DIR
+  vpnctl ruleset --iface NAME --endpoint IP [--port N] [--proxy HOST:PORT ...] [--no-ipv6-block] [--no-lan]
   vpnctl dns save --out FILE --service NAME [--service NAME ...]
-  vpnctl dns restore --in FILE
+  vpnctl dns restore --in FILE [--verify]
+  vpnctl teardown --state DIR [--iface NAME] [--config PATH] [--endpoint IP]
+  vpnctl wgstat --iface NAME
   vpnctl version
-
-The ruleset is written to stdout for pfctl to load; nothing is applied here.
 `)
 }
 
@@ -77,6 +83,7 @@ func cmdRuleset(args []string) error {
 	endpoint := fs.String("endpoint", "", "HTTPS endpoint IPv4 address")
 	port := fs.Int("port", 443, "HTTPS endpoint port")
 	noIPv6 := fs.Bool("no-ipv6-block", false, "do not emit the IPv6 drop rule")
+	noLAN := fs.Bool("no-lan", false, "block local subnets too")
 	var proxies stringList
 	fs.Var(&proxies, "proxy", "extra host:port that must stay reachable (repeatable)")
 	if err := fs.Parse(args); err != nil {
@@ -88,6 +95,7 @@ func cmdRuleset(args []string) error {
 		EndpointPort: *port,
 		Proxies:      proxies,
 		BlockIPv6:    !*noIPv6,
+		AllowLAN:     !*noLAN,
 	})
 	if err != nil {
 		return err
@@ -286,4 +294,100 @@ func cmdStatus(args []string) error {
 		return err
 	}
 	return nil
+}
+
+type pfRunner struct{}
+
+func (pfRunner) Run(name string, args ...string) (string, error) {
+	out, err := exec.Command(name, args...).CombinedOutput()
+	return string(out), err
+}
+
+func (pfRunner) RunWithStdin(stdin, name string, args ...string) (string, error) {
+	cmd := exec.Command(name, args...)
+	cmd.Stdin = strings.NewReader(stdin)
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func cmdLeakguard(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("leakguard needs enable, disable or status")
+	}
+	r := pfRunner{}
+	switch args[0] {
+	case "enable":
+		fs := flag.NewFlagSet("leakguard enable", flag.ContinueOnError)
+		iface := fs.String("iface", "", "tunnel interface")
+		endpoint := fs.String("endpoint", "", "HTTPS endpoint IP")
+		noLAN := fs.Bool("no-lan", false, "block local subnets too")
+		stateDir := fs.String("state", "", "where to record the armed state")
+		var proxies stringList
+		fs.Var(&proxies, "proxy", "proxy host:port to permit (repeatable)")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if os.Geteuid() != 0 {
+			return fmt.Errorf("leakguard enable must run as root")
+		}
+		if err := leakguard.Enable(r, leakguard.Config{
+			TunnelIface:  *iface,
+			EndpointIP:   *endpoint,
+			EndpointPort: 443,
+			Proxies:      proxies,
+			BlockIPv6:    true,
+			AllowLAN:     !*noLAN,
+		}); err != nil {
+			return err
+		}
+		n, err := leakguard.Loaded(r)
+		if err != nil {
+			return err
+		}
+		if *stateDir != "" {
+			if err := leakguard.WriteMark(*stateDir, n); err != nil {
+				return err
+			}
+		}
+		fmt.Printf("leakguard: %d rules loaded in %s\n", n, leakguard.Anchor)
+		return nil
+	case "disable":
+		fs := flag.NewFlagSet("leakguard disable", flag.ContinueOnError)
+		stateDir := fs.String("state", "", "where the armed state is recorded")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if os.Geteuid() != 0 {
+			return fmt.Errorf("leakguard disable must run as root")
+		}
+		if err := leakguard.Disable(r); err != nil {
+			return err
+		}
+		if *stateDir != "" {
+			_ = leakguard.ClearMark(*stateDir)
+		}
+		fmt.Println("leakguard: flushed")
+		return nil
+	case "status":
+		fs := flag.NewFlagSet("leakguard status", flag.ContinueOnError)
+		stateDir := fs.String("state", "", "where the armed state is recorded")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		// Root can read pf directly; anyone else reads the record.
+		if os.Geteuid() == 0 {
+			if n, err := leakguard.Loaded(r); err == nil {
+				fmt.Printf("rules=%d\n", n)
+				return nil
+			}
+		}
+		if m := leakguard.ReadMark(*stateDir); m != nil {
+			fmt.Printf("rules=%d\n", m.Rules)
+			return nil
+		}
+		fmt.Println("rules=0")
+		return nil
+	default:
+		return fmt.Errorf("leakguard %q is not a command", args[0])
+	}
 }

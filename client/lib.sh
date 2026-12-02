@@ -6,7 +6,7 @@
 # made the teardown skip itself and leave the host without IPv4.
 set -u
 
-VPN_DIR="${VPN_DIR:-$HOME/.vpn-over-https}"
+VPN_DIR="${VPN_DIR:-$(cd "$(dirname "$0")" && pwd)}"
 CONF="$VPN_DIR/macbook.conf"
 STATE_DIR="$VPN_DIR/state"
 PIDFILE="$STATE_DIR/wstunnel.pid"
