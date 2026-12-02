@@ -26,6 +26,8 @@ if [ -f "$STATE_DIR/dns.json" ]; then
   "$VPNCTL" dns restore --in "$STATE_DIR/dns.json" || true
 fi
 
+flush_dns
+
 if /sbin/route -n get default >/dev/null 2>&1; then
   echo "default route: $(/sbin/route -n get default | awk '/interface:/{print $2}')"
 fi

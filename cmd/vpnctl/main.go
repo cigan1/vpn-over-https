@@ -86,6 +86,8 @@ func cmdRuleset(args []string) error {
 	noLAN := fs.Bool("no-lan", false, "block local subnets too")
 	var proxies stringList
 	fs.Var(&proxies, "proxy", "extra host:port that must stay reachable (repeatable)")
+	var resolvers stringList
+	fs.Var(&resolvers, "resolver", "resolver IP to permit on port 53 (repeatable)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -94,6 +96,7 @@ func cmdRuleset(args []string) error {
 		EndpointIP:   *endpoint,
 		EndpointPort: *port,
 		Proxies:      proxies,
+		Resolvers:    resolvers,
 		BlockIPv6:    !*noIPv6,
 		AllowLAN:     !*noLAN,
 	})
@@ -325,6 +328,8 @@ func cmdLeakguard(args []string) error {
 		stateDir := fs.String("state", "", "where to record the armed state")
 		var proxies stringList
 		fs.Var(&proxies, "proxy", "proxy host:port to permit (repeatable)")
+		var resolvers stringList
+		fs.Var(&resolvers, "resolver", "resolver IP to permit on port 53 (repeatable)")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -336,6 +341,7 @@ func cmdLeakguard(args []string) error {
 			EndpointIP:   *endpoint,
 			EndpointPort: 443,
 			Proxies:      proxies,
+			Resolvers:    resolvers,
 			BlockIPv6:    true,
 			AllowLAN:     !*noLAN,
 		}); err != nil {

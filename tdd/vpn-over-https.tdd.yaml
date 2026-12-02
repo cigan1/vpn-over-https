@@ -3,7 +3,7 @@ feature: vpn-over-https
 title: VPN over HTTPS gateway on mx1
 source:
   prd: docs/prd/vpn-over-https.md
-  prd_sha256: "fb9d5dc9a90ef5ca6cbdc45b8af8123acd2c84c6a90ada8d23d4b3a5b333c788"
+  prd_sha256: "fb5427360d24c706b4d6896c9fa8360d76b21e5dbc81465e2f4ab0162603aead"
 defaults:
   priority: P1
 non_goals:

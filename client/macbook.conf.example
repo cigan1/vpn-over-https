@@ -1,0 +1,24 @@
+# Example WireGuard profile for the macOS client.
+#
+# There is deliberately no `DNS =` line. wg-quick applies DNS during `up`,
+# before the handshake can carry a packet; every lookup in that window fails and
+# macOS caches the failure, which shows up as getaddrinfo ENOTFOUND in long-lived
+# clients long after the tunnel is healthy. The client scripts point the resolver
+# at the tunnel once traffic is proven and flush the cache.
+#
+# Replace <client-private-key>, <server-public-key>, <server-ip> and
+# <captured-gateway>. The client scripts write <captured-gateway> to /tmp/vpn-gw
+# before the default route changes, so PostUp can pin the endpoint.
+
+[Interface]
+PrivateKey = <client-private-key>
+Address = 10.66.0.2/32
+MTU = 1280
+PostUp = /sbin/route -n delete -inet 127.0.0.1 2>/dev/null || true; /sbin/route -n add -inet 127.0.0.1 -interface lo0; /sbin/route -n delete -inet <server-ip> 2>/dev/null || true; /sbin/route -n add -inet <server-ip> -gateway "$(cat /tmp/vpn-gw)"
+PostDown = /sbin/route -n delete -inet 127.0.0.1 2>/dev/null || true; /sbin/route -n delete -inet <server-ip> 2>/dev/null || true
+
+[Peer]
+PublicKey = <server-public-key>
+AllowedIPs = 0.0.0.0/0
+Endpoint = 127.0.0.1:51820
+PersistentKeepalive = 25

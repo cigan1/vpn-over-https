@@ -12,10 +12,24 @@ set -u
 . "$(dirname "$0")/lib.sh"
 need_root
 
-[ -n "${ENDPOINT_DOMAIN:-}" ] && [ -n "${EXPECTED_IP:-}" ] || die \
-  "set ENDPOINT_DOMAIN and EXPECTED_IP in $CONFIG_FILE (copy config.example)"
+if [ -z "${ENDPOINT_DOMAIN:-}" ] || [ -z "${EXPECTED_IP:-}" ]; then
+  cat >&2 <<MISSING
+error: this Mac has no deployment config at $CONFIG_FILE
+
+Create it with the endpoint and the address traffic should leave through:
+
+  cat > $CONFIG_FILE <<'CONF'
+  ENDPOINT_DOMAIN=vpn.example.com
+  EXPECTED_IP=203.0.113.10
+  TUNNEL_DNS=1.1.1.1
+  CONF
+  chmod 600 $CONFIG_FILE
+MISSING
+  exit 1
+fi
 
 mkdir -p "$STATE_DIR"
+rm -f "$STATE_DIR/wgstat.debug"
 # Publish the deployment identity for the widget, which runs unprivileged.
 "$VPNCTL" status --state "$STATE_DIR" >/dev/null 2>&1 || true
 
@@ -53,6 +67,23 @@ GW=$(route -n get default | awk '/gateway:/{print $2}')
 echo "physical gateway: $GW"
 echo "$GW" > "$STATE_DIR/gateway"
 
+# Pin the resolvers to the physical gateway as well. Once the tunnel's routes
+# are installed, a query to 1.1.1.1 is routed into the tunnel - which cannot
+# carry it until the handshake completes. DNS then depends on the very thing it
+# is needed to bootstrap, every lookup in that window fails, macOS caches the
+# failure, and clients hang long after the tunnel is healthy.
+for ns in $(scutil --dns 2>/dev/null | sed -n 's/.*nameserver\[[0-9]*\] : //p' |
+            grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | sort -u); do
+  /sbin/route -n add -inet "$ns" -gateway "$GW" 2>/dev/null || true
+  printf '%s\n' "$ns" >> "$STATE_DIR/dnsroutes"
+done
+
+# Pin the endpoint to the physical gateway before the transport starts.
+# PostUp pins it again during wg-quick up, but by then wstunnel may already be
+# mid-connection and that route change kills it - observed as a ten second
+# timeout followed by a retry.
+/sbin/route -n add -inet "$EXPECTED_IP" -gateway "$GW" 2>/dev/null || true
+
 # --- 3. transport ----------------------------------------------------------
 # A previous run can leave a transport behind, and the new one then dies with
 # "Address already in use". Kill by name and wait for the port to free.
@@ -70,6 +101,7 @@ if lsof -nP -iUDP:51820 >/dev/null 2>&1; then
 fi
 
 "$WSTUNNEL" client --tls-verify-certificate \
+  --connection-min-idle 2 \
   -P "$(cat "$VPN_DIR/secret")" \
   -L 'udp://51820:127.0.0.1:51820?timeout_sec=0' \
   wss://$ENDPOINT_DOMAIN:443 > "$STATE_DIR/wstunnel.log" 2>&1 &
@@ -80,6 +112,26 @@ kill -0 "$(cat "$PIDFILE")" 2>/dev/null || {
   teardown_now
   die "transport failed to start"
 }
+
+# Let the pool establish before WireGuard comes up.
+#
+# wstunnel opens its TLS connection lazily on the first datagram, and on this
+# network that first attempt times out after ten seconds and retries. When the
+# first datagram comes from WireGuard, the cost lands on the user's first
+# request: measured at 14.5s and 18.9s for the first connections to a new host,
+# then 0.35s once the transport existed. --connection-min-idle pre-builds the
+# connection so that cost is paid here instead.
+w=0
+PID=$(cat "$PIDFILE")
+while [ $w -lt 15 ]; do
+  if lsof -nP -p "$PID" -iTCP:443 2>/dev/null | grep -q ESTABLISHED; then break; fi
+  sleep 1; w=$((w+1))
+done
+if [ $w -ge 15 ]; then
+  echo "warning: transport pool not established after 15s; continuing" >&2
+else
+  echo "transport: ready after ${w}s"
+fi
 
 # --- 4. wireguard ----------------------------------------------------------
 "$WG_QUICK" up "$CONF" || { teardown_now; die "wg-quick up failed"; }
@@ -104,20 +156,56 @@ while [ $i -lt 30 ]; do
 done
 echo
 
-[ "$EGRESS" = "ready" ] && EGRESS=$(curl -4 -s --max-time 15 https://api.ipify.org)
+# Always take a patient reading at the end. The loop's probes are short so it
+# can react quickly, but the verdict must not rest on a four second attempt.
+# stderr and the exit code are kept: suppressing them once left "egress is
+# unknown" with no way to tell a DNS failure from a TLS stall.
+EGRESS=$(curl -4 -s --max-time 20 https://api.ipify.org 2>"$STATE_DIR/egress.err")
+CURL_RC=$?
 if [ "$EGRESS" != "$EXPECTED_IP" ]; then
   "$WG" show "$IFACE" >&2 || true
   [ -f "$STATE_DIR/wgstat.debug" ] && { echo "wg said:" >&2; cat "$STATE_DIR/wgstat.debug" >&2; }
+  echo "curl exit: $CURL_RC" >&2
+  [ -s "$STATE_DIR/egress.err" ] && { echo "curl said:" >&2; cat "$STATE_DIR/egress.err" >&2; }
+  echo "resolution:" >&2
+  dscacheutil -q host -a name api.ipify.org 2>&1 | head -3 >&2
+  echo "routes:" >&2
+  /sbin/route -n get default 2>&1 | awk '/gateway|interface/' >&2
+  /sbin/route -n get "$EXPECTED_IP" 2>&1 | awk '/gateway|interface/' >&2
   tail -5 "$STATE_DIR/wstunnel.log" >&2
   teardown_now
   die "egress is ${EGRESS:-unknown}, expected $EXPECTED_IP"
 fi
-# --- 6. arm the leak guard ------------------------------------------------
-# Enabling a block-all firewall is the one step that can take the network away,
-# so it is verified immediately: if egress does not survive, the guard is
-# flushed before this script reports success.
-if [ "${KILL_SWITCH:-1}" = "1" ]; then
-  if "$VPNCTL" leakguard enable --iface "$IFACE" --endpoint "$EXPECTED_IP" --state "$STATE_DIR"; then
+# --- 6. DNS ---------------------------------------------------------------
+# Only now, with the tunnel carrying traffic, is it safe to point the system
+# resolver into it. Switching earlier leaves a window where nothing resolves,
+# which macOS caches and applications like opencode never recover from.
+set_tunnel_dns
+if dns_resolves; then
+  echo "dns: resolving through the tunnel ($TUNNEL_DNS)"
+else
+  "$VPNCTL" dns restore --in "$DNS_SNAPSHOT" >/dev/null 2>&1 || true
+  flush_dns
+  echo "warning: resolution failed after the DNS switch; reverted to the host resolvers" >&2
+fi
+
+# --- 7. arm the leak guard (OPT-IN, off by default) -----------------------
+# The guard has failed to arm three times for three different reasons and, in
+# one case, took the tunnel down with it. It is off by default until someone can
+# reproduce and test a failure safely on a network where losing connectivity is
+# cheap. Set KILL_SWITCH=1 to try it.
+#
+# The tunnel itself fails closed: while the interface exists, routes send
+# everything into it, so a dead transport blackholes rather than leaks. The guard
+# only closes the narrower window where the interface is gone but the host is
+# still online.
+if [ "${KILL_SWITCH:-0}" = "1" ]; then
+  resolver_args=""
+  for ns in $(scutil --dns 2>/dev/null | sed -n 's/.*nameserver\[[0-9]*\] : //p' |
+              grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | sort -u); do
+    resolver_args="$resolver_args --resolver $ns"
+  done
+  if "$VPNCTL" leakguard enable --iface "$IFACE" --endpoint "$EXPECTED_IP" --state "$STATE_DIR" $resolver_args; then
     sleep 1
     # Verify with a direct probe and retry: this network drops the occasional
     # connection for ten seconds, and flushing a working guard over a transient
