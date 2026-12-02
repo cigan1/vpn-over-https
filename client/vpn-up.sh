@@ -29,6 +29,7 @@ MISSING
 fi
 
 mkdir -p "$STATE_DIR"
+rm -f "$STATE_DIR/wgstat.debug"
 # Publish the deployment identity for the widget, which runs unprivileged.
 "$VPNCTL" status --state "$STATE_DIR" >/dev/null 2>&1 || true
 
@@ -65,6 +66,12 @@ GW=$(route -n get default | awk '/gateway:/{print $2}')
 [ -n "$GW" ] || die "no default gateway found"
 echo "physical gateway: $GW"
 echo "$GW" > "$STATE_DIR/gateway"
+
+# Pin the endpoint to the physical gateway before the transport starts.
+# PostUp pins it again during wg-quick up, but by then wstunnel may already be
+# mid-connection and that route change kills it - observed as a ten second
+# timeout followed by a retry.
+/sbin/route -n add -inet "$EXPECTED_IP" -gateway "$GW" 2>/dev/null || true
 
 # --- 3. transport ----------------------------------------------------------
 # A previous run can leave a transport behind, and the new one then dies with
@@ -117,10 +124,22 @@ while [ $i -lt 30 ]; do
 done
 echo
 
-[ "$EGRESS" = "ready" ] && EGRESS=$(curl -4 -s --max-time 15 https://api.ipify.org)
+# Always take a patient reading at the end. The loop's probes are short so it
+# can react quickly, but the verdict must not rest on a four second attempt.
+# stderr and the exit code are kept: suppressing them once left "egress is
+# unknown" with no way to tell a DNS failure from a TLS stall.
+EGRESS=$(curl -4 -s --max-time 20 https://api.ipify.org 2>"$STATE_DIR/egress.err")
+CURL_RC=$?
 if [ "$EGRESS" != "$EXPECTED_IP" ]; then
   "$WG" show "$IFACE" >&2 || true
   [ -f "$STATE_DIR/wgstat.debug" ] && { echo "wg said:" >&2; cat "$STATE_DIR/wgstat.debug" >&2; }
+  echo "curl exit: $CURL_RC" >&2
+  [ -s "$STATE_DIR/egress.err" ] && { echo "curl said:" >&2; cat "$STATE_DIR/egress.err" >&2; }
+  echo "resolution:" >&2
+  dscacheutil -q host -a name api.ipify.org 2>&1 | head -3 >&2
+  echo "routes:" >&2
+  /sbin/route -n get default 2>&1 | awk '/gateway|interface/' >&2
+  /sbin/route -n get "$EXPECTED_IP" 2>&1 | awk '/gateway|interface/' >&2
   tail -5 "$STATE_DIR/wstunnel.log" >&2
   teardown_now
   die "egress is ${EGRESS:-unknown}, expected $EXPECTED_IP"
