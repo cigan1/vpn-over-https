@@ -49,7 +49,21 @@ echo "physical gateway: $GW"
 echo "$GW" > "$STATE_DIR/gateway"
 
 # --- 3. transport ----------------------------------------------------------
+# A previous run can leave a transport behind, and the new one then dies with
+# "Address already in use". Kill by name and wait for the port to free.
 [ -f "$PIDFILE" ] && { kill "$(cat "$PIDFILE")" 2>/dev/null || true; rm -f "$PIDFILE"; }
+pkill -f "wstunnel client" 2>/dev/null || true
+i=0
+while [ $i -lt 10 ]; do
+  lsof -nP -iUDP:51820 >/dev/null 2>&1 || break
+  sleep 0.5; i=$((i+1))
+done
+if lsof -nP -iUDP:51820 >/dev/null 2>&1; then
+  owner=$(lsof -nP -iUDP:51820 | awk 'NR==2{print $1" pid "$2}')
+  teardown_now
+  die "UDP 51820 is still held by ${owner:-another process}"
+fi
+
 "$WSTUNNEL" client --tls-verify-certificate \
   -P "$(cat "$VPN_DIR/secret")" \
   -L 'udp://51820:127.0.0.1:51820?timeout_sec=0' \

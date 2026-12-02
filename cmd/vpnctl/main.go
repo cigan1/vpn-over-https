@@ -202,7 +202,9 @@ func cmdTeardown(args []string) error {
 	if b, err := os.ReadFile(filepath.Join(*stateDir, "ipv6.tsv")); err == nil {
 		for _, line := range strings.Split(string(b), "\n") {
 			name, mode, ok := strings.Cut(line, "\t")
-			if ok && name != "" {
+			// Only "automatic" entries represent a change we made; anything
+			// else was already that way and must be left alone.
+			if ok && name != "" && mode == "automatic" {
 				in.IPv6 = append(in.IPv6, teardown.IPv6State{Service: name, Mode: mode})
 			}
 		}
