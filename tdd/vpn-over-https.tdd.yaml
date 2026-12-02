@@ -29,7 +29,9 @@ requirements:
         then: it returns a refusal naming the unit and port and performs no writes
         oracle: 'err is PortConflict with Port 443 and Unit non-empty, exit code 3, files_written == 0'
         doubles: listener table injected, no real socket
-        status: red
+        status: green
+        test_ref: internal/installer/installer_test.go::TestBoundPortIsRefusedAndNamesTheHolder
+        red_verified: 2026-12-02
         negative: true
         tags: [install, ports]
 
@@ -47,7 +49,9 @@ requirements:
         then: every unit state, listener and file digest appears in the snapshot
         oracle: 'len(snapshot.Units) == 3 and len(snapshot.Listeners) == 2 and len(snapshot.Files) == 1'
         doubles: fake systemctl and fake filesystem
-        status: red
+        status: green
+        test_ref: internal/installer/installer_test.go::TestSnapshotRecordsUnitsListenersAndDigests
+        red_verified: 2026-12-02
         tags: [install, snapshot]
       - id: SC-002-b
         test_ref: "internal/vpn_over_https.tdd.go::SC-002-b"
@@ -58,7 +62,9 @@ requirements:
         then: it reports zero changed units and zero new listeners
         oracle: 'diff.ChangedUnits == 0 and diff.NewListeners == 0 and diff.OK == true'
         doubles: fake systemctl
-        status: red
+        status: green
+        test_ref: internal/installer/installer_test.go::TestVerifyReportsNoChangeWhenNothingMoved
+        red_verified: 2026-12-02
         tags: [install, snapshot]
       - id: SC-002-c
         test_ref: "internal/vpn_over_https.tdd.go::SC-002-c"
@@ -69,7 +75,9 @@ requirements:
         then: it reports postfix as changed and does not report success
         oracle: 'diff.ChangedUnits contains "postfix" and diff.OK == false'
         doubles: fake systemctl
-        status: red
+        status: green
+        test_ref: internal/installer/installer_test.go::TestVerifyNamesTheUnitThatChanged
+        red_verified: 2026-12-02
         negative: true
         tags: [install, snapshot]
       - id: SC-002-d
@@ -81,7 +89,9 @@ requirements:
         then: every pre-existing file has its original digest and no VPN unit remains
         oracle: 'all original files match their recorded sha256 and find(root, "vpn-*") == []'
         doubles: real temporary directory, fake systemctl runner
-        status: red
+        status: green
+        test_ref: internal/installer/installer_test.go::TestInstallThenUninstallLeavesTheTreeUntouched
+        red_verified: 2026-12-02
         tags: [install, idempotent]
 
   - id: REQ-003
