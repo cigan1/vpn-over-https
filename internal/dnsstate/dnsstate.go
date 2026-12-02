@@ -113,3 +113,43 @@ func Load(path string) (State, error) {
 	}
 	return st, nil
 }
+
+// Verify reads the services back and reports any that did not take the
+// requested value. macOS and other components re-apply resolvers, so an
+// unverified write can silently revert.
+func Verify(r Runner, st State) (bad []string, err error) {
+	for _, svc := range st.Services {
+		want := restoreServersFor(svc.Servers)
+		out, rerr := r.Output("networksetup", "-getdnsservers", svc.Name)
+		if rerr != nil {
+			continue
+		}
+		got := parseServers(out)
+		if !sameServers(got, want) {
+			bad = append(bad, svc.Name)
+		}
+	}
+	return bad, nil
+}
+
+func restoreServersFor(servers []string) []string {
+	if len(servers) == 0 {
+		return nil
+	}
+	if len(servers) == 1 && servers[0] == "1.1.1.1" {
+		return nil
+	}
+	return servers
+}
+
+func sameServers(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}

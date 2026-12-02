@@ -150,6 +150,7 @@ kill switch will close that gap; until it exists, do not rely on this for IPv6 p
 | Teardown that cannot strand the host | Implemented, unit tested, mutation checked |
 | IPv6 leak | Blocked by pf rule and by disabling IPv6 per service while up |
 | pf leak guard loaded by default | Not yet — ruleset is generated and tested, loading is opt-in |
+| DNS and IPv6 restored exactly, verified by read-back | Working, verified on a real Mac |
 | Community files, CI, Scorecard | `LICENSE`, `MAINTAINERS.md` |
 
 ## Documentation

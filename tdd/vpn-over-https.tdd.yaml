@@ -862,6 +862,35 @@ requirements:
         red_verified: 2026-12-02
         tags: [teardown, dns]
 
+
+  - id: REQ-022
+    text: "Service names containing spaces survive the trip from the teardown plan into the shell, so every network service is actually restored."
+    priority: P0
+    prd_ref: "§8 R-010"
+    scenarios:
+      - id: SC-022-a
+        level: unit
+        title: A name with a space is quoted for the shell
+        given: the argv networksetup -setdnsservers Thunderbolt Bridge Empty
+        when: it is rendered as a command line
+        then: the service name appears in single quotes
+        oracle: 'rendered contains the service name wrapped in single quotes'
+        status: green
+        test_ref: internal/teardown/teardown_test.go::TestShellJoinQuotesNamesWithSpaces
+        red_verified: 2026-12-02
+        tags: [teardown, quoting]
+      - id: SC-022-b
+        level: unit
+        title: Simple arguments are not over-quoted
+        given: an argv of plain words and an address
+        when: it is rendered
+        then: the words are left unquoted
+        oracle: 'rendered equals the plain command line with no added quotes'
+        status: green
+        test_ref: internal/teardown/teardown_test.go::TestShellJoinLeavesSimpleArgsAlone
+        red_verified: 2026-12-02
+        tags: [teardown, quoting]
+
 open_questions:
   - id: OQ-001
     text: The PRD does not state the maximum retry count before the loop reports failed; A-008 gives a schedule but no terminal attempt count. The artifact assumes 8 attempts before reporting failed and continuing at 300 second intervals.

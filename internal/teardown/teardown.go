@@ -172,3 +172,20 @@ func itoa(n int) string {
 	}
 	return string(b[i:])
 }
+
+// ShellJoin renders an argv as a sh command line, quoting arguments that
+// contain spaces. Service names like "Thunderbolt Bridge" must survive eval:
+// unquoted, networksetup receives "Thunderbolt" and silently changes nothing.
+func ShellJoin(argv []string) string {
+	parts := make([]string, 0, len(argv))
+	for _, a := range argv {
+		if a != "" && strings.IndexFunc(a, func(r rune) bool {
+			return r == ' ' || r == '\t' || r == '\'' || r == '"' || r == '$' || r == '&' || r == ';' || r == '|' || r == '*' || r == '?'
+		}) < 0 {
+			parts = append(parts, a)
+			continue
+		}
+		parts = append(parts, "'"+strings.ReplaceAll(a, "'", `'\''`)+"'")
+	}
+	return strings.Join(parts, " ")
+}

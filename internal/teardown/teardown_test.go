@@ -152,3 +152,21 @@ func TestADifferentResolverIsPreserved(t *testing.T) {
 		t.Errorf("expected the operator resolver to be kept, got:\n%s", plan)
 	}
 }
+
+// The plan is eval'd by the shell, so a service name with a space must be
+// quoted or networksetup receives the wrong argument.
+func TestShellJoinQuotesNamesWithSpaces(t *testing.T) {
+	got := ShellJoin([]string{"/usr/sbin/networksetup", "-setdnsservers", "Thunderbolt Bridge", "Empty"})
+	want := "/usr/sbin/networksetup -setdnsservers 'Thunderbolt Bridge' Empty"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestShellJoinLeavesSimpleArgsAlone(t *testing.T) {
+	got := ShellJoin([]string{"/sbin/route", "-n", "delete", "-inet", "0.0.0.0/1"})
+	want := "/sbin/route -n delete -inet 0.0.0.0/1"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

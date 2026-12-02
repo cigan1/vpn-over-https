@@ -19,23 +19,28 @@ if IFACE=$(vpn_iface); then
 fi
 
 # --- 1. snapshot host state ------------------------------------------------
+services_file "$STATE_DIR/services.txt"
+
 if [ -x "$VPNCTL" ] && [ ! -f "$DNS_SNAPSHOT" ]; then
   set -- dns save --out "$DNS_SNAPSHOT"
-  for s in $(services); do set -- "$@" --service "$s"; done
+  while IFS= read -r s; do
+    [ -n "$s" ] && set -- "$@" --service "$s"
+  done < "$STATE_DIR/services.txt"
   "$VPNCTL" "$@" || echo "warning: could not snapshot DNS" >&2
 else
   echo "warning: $VPNCTL missing; DNS cannot be snapshotted" >&2
 fi
 
 [ -f "$IPV6_SNAPSHOT" ] || : > "$IPV6_SNAPSHOT"
-for s in $(services); do
+while IFS= read -r s; do
+  [ -n "$s" ] || continue
   mode=$(ipv6_mode "$s")
   [ -n "$mode" ] || continue
   grep -q "^$s	" "$IPV6_SNAPSHOT" 2>/dev/null || printf '%s\t%s\n' "$s" "$mode" >> "$IPV6_SNAPSHOT"
   # There is no IPv6 path through the gateway: carrying it blackholes, leaving
   # it on leaks. Switch it off for the duration and restore it on the way down.
   [ "$mode" = "automatic" ] && networksetup -setv6off "$s" 2>/dev/null || true
-done
+done < "$STATE_DIR/services.txt"
 
 # --- 2. pin the endpoint before the default route moves --------------------
 GW=$(route -n get default | awk '/gateway:/{print $2}')

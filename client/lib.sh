@@ -50,8 +50,11 @@ vpn_received() {
     awk 'NF==3{s+=$2} NF==2{s+=$1} END{print s+0}'
 }
 
-services() {
-  networksetup -listallnetworkservices 2>/dev/null | tail -n +2 | sed 's/^\*//' | sed '/^$/d'
+# services writes one service name per line. Callers must read it line by line:
+# "Thunderbolt Bridge" contains a space, and word splitting silently dropped it.
+services_file() {
+  networksetup -listallnetworkservices 2>/dev/null | tail -n +2 |
+    sed 's/^\*//' | sed '/^$/d' > "$1"
 }
 
 ipv6_mode() {
@@ -74,9 +77,17 @@ teardown_now() {
     printf '%s\n' "$plan"
     echo "----------------------"
     eval "$plan"
+
+    # Something can re-apply resolvers after the plan runs, so restore last and
+    # read the values back rather than trusting the write.
+    if [ -f "$DNS_SNAPSHOT" ]; then
+      "$VPNCTL" dns restore --in "$DNS_SNAPSHOT" --verify || \
+        echo "warning: DNS did not restore; run: sudo $VPNCTL dns restore --in $DNS_SNAPSHOT" >&2
+    fi
+
     # The host is restored, so the next run must capture fresh state rather
     # than inheriting this run's values.
-    rm -f "$DNS_SNAPSHOT" "$IPV6_SNAPSHOT"
+    rm -f "$IPV6_SNAPSHOT"
   else
     echo "warning: $VPNCTL missing, using the built-in teardown" >&2
     "$WG_QUICK" down "$CONF" 2>/dev/null || true

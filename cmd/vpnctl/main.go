@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cigan1/vpn-over-https/internal/dnsstate"
 	"github.com/cigan1/vpn-over-https/internal/leakguard"
@@ -114,6 +115,7 @@ func cmdDNS(args []string) error {
 	case "restore":
 		fs := flag.NewFlagSet("dns restore", flag.ContinueOnError)
 		in := fs.String("in", "", "snapshot path")
+		verify := fs.Bool("verify", false, "read the values back and retry if they did not take")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -124,7 +126,28 @@ func cmdDNS(args []string) error {
 		if err != nil {
 			return err
 		}
-		return dnsstate.Restore(execRunner{}, st)
+		if err := dnsstate.Restore(execRunner{}, st); err != nil {
+			return err
+		}
+		if !*verify {
+			return nil
+		}
+		for attempt := 1; attempt <= 3; attempt++ {
+			bad, err := dnsstate.Verify(execRunner{}, st)
+			if err != nil {
+				return err
+			}
+			if len(bad) == 0 {
+				fmt.Printf("dns: verified on attempt %d\n", attempt)
+				return nil
+			}
+			fmt.Printf("dns: %v did not take on attempt %d; reapplying\n", bad, attempt)
+			if err := dnsstate.Restore(execRunner{}, st); err != nil {
+				return err
+			}
+			time.Sleep(700 * time.Millisecond)
+		}
+		return fmt.Errorf("dns: values did not stick after 3 attempts")
 	default:
 		return fmt.Errorf("dns %q is not a command", args[0])
 	}
@@ -191,7 +214,7 @@ func cmdTeardown(args []string) error {
 			fmt.Printf("%s || true  # %s\n", s.Shell, s.Why)
 			continue
 		}
-		line := strings.Join(s.Argv, " ")
+		line := teardown.ShellJoin(s.Argv)
 		if s.IgnoreFailure {
 			line += " 2>/dev/null || true"
 		}

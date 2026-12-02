@@ -9,11 +9,11 @@
 
 | Level | Scenarios | red | green | blocked | obsolete |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| unit | 54 | 38 | 16 | 0 | 0 |
+| unit | 56 | 38 | 18 | 0 | 0 |
 | integration | 6 | 6 | 0 | 0 | 0 |
 | contract | 5 | 5 | 0 | 0 | 0 |
 | acceptance | 2 | 2 | 0 | 0 | 0 |
-| **total** | **67** | 51 | 16 | 0 | 0 |
+| **total** | **69** | 51 | 18 | 0 | 0 |
 
 ## Non-goals
 
@@ -669,3 +669,23 @@
 - **Then** it restores 10.0.0.53
 - **Oracle:** plan contains setdnsservers Wi-Fi 10.0.0.53
 - **Test:** `internal/teardown/teardown_test.go::TestADifferentResolverIsPreserved`
+
+### REQ-022 — Service names containing spaces survive the trip from the teardown plan into the shell, so every network service is actually restored.
+
+**Priority:** P0 · **Type:** functional · **PRD:** §8 R-010
+
+#### SC-022-a — A name with a space is quoted for the shell  `unit` `green`
+
+- **Given** the argv networksetup -setdnsservers Thunderbolt Bridge Empty
+- **When** it is rendered as a command line
+- **Then** the service name appears in single quotes
+- **Oracle:** rendered contains the service name wrapped in single quotes
+- **Test:** `internal/teardown/teardown_test.go::TestShellJoinQuotesNamesWithSpaces`
+
+#### SC-022-b — Simple arguments are not over-quoted  `unit` `green`
+
+- **Given** an argv of plain words and an address
+- **When** it is rendered
+- **Then** the words are left unquoted
+- **Oracle:** rendered equals the plain command line with no added quotes
+- **Test:** `internal/teardown/teardown_test.go::TestShellJoinLeavesSimpleArgsAlone`
