@@ -21,6 +21,8 @@ config_get() {
 }
 ENDPOINT_DOMAIN="${ENDPOINT_DOMAIN:-$(config_get ENDPOINT_DOMAIN)}"
 EXPECTED_IP="${EXPECTED_IP:-$(config_get EXPECTED_IP)}"
+TUNNEL_DNS="${TUNNEL_DNS:-$(config_get TUNNEL_DNS)}"
+TUNNEL_DNS="${TUNNEL_DNS:-1.1.1.1}"
 WG=/opt/homebrew/bin/wg
 WG_QUICK=/opt/homebrew/bin/wg-quick
 WSTUNNEL=/opt/homebrew/bin/wstunnel
@@ -106,4 +108,28 @@ teardown_now() {
     pkill -x wstunnel 2>/dev/null || true
     rm -f "$DNS_SNAPSHOT" "$IPV6_SNAPSHOT"
   fi
+}
+
+# macOS caches a failed lookup and keeps answering from that cache long after
+# the cause is gone. Every DNS change is followed by a flush for that reason.
+flush_dns() {
+  dscacheutil -flushcache 2>/dev/null || true
+  killall -HUP mDNSResponder 2>/dev/null || true
+}
+
+# set_tunnel_dns points every service at the resolver carried by the tunnel.
+# It is called only after the handshake has been verified: doing it during
+# `wg-quick up` is what broke resolution, because the resolver was switched to
+# an address the tunnel could not yet reach.
+set_tunnel_dns() {
+  [ -f "$STATE_DIR/services.txt" ] || return 0
+  while IFS= read -r s; do
+    [ -n "$s" ] || continue
+    networksetup -setdnsservers "$s" "$TUNNEL_DNS" 2>/dev/null || true
+  done < "$STATE_DIR/services.txt"
+  flush_dns
+}
+
+dns_resolves() {
+  dscacheutil -q host -a name api.ipify.org 2>/dev/null | grep -q "ip_address"
 }

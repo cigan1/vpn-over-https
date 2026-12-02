@@ -47,7 +47,14 @@ Mac ──┬── WireGuard (utun, 10.66.0.2) ──┐
                      WireGuard wg0 10.66.0.0/24 on loopback → NAT → eth0
 ```
 
-Two design notes that are not obvious and cost real debugging time:
+Three design notes that are not obvious and cost real debugging time:
+
+- **DNS is switched after the handshake, never during it.** `wg-quick` sets the
+  resolver during `up`, before the tunnel can carry a packet. Every lookup in
+  that window fails, macOS caches the failure, and long-lived clients such as
+  opencode keep failing with `getaddrinfo ENOTFOUND` long after the tunnel is
+  healthy. The profile therefore sets no `DNS`, and the client points the
+  resolver at the tunnel only once traffic is proven, then flushes the cache.
 
 - The Caddy matcher must be **path only**. Adding `header Connection *Upgrade*` conditions
   silently returns 404 to `wstunnel`'s upgrade.
@@ -112,7 +119,8 @@ wstunnel client --tls-verify-certificate \
   wss://vpn.example.com:443
 ```
 
-The profile needs these lines, which the `vpnctl` client will generate:
+The profile needs these lines, which [`client/macbook.conf.example`](client/macbook.conf.example)
+documents — note the absence of `DNS`:
 
 ```ini
 [Interface]

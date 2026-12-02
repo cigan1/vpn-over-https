@@ -112,7 +112,20 @@ if [ "$EGRESS" != "$EXPECTED_IP" ]; then
   teardown_now
   die "egress is ${EGRESS:-unknown}, expected $EXPECTED_IP"
 fi
-# --- 6. arm the leak guard ------------------------------------------------
+# --- 6. DNS ---------------------------------------------------------------
+# Only now, with the tunnel carrying traffic, is it safe to point the system
+# resolver into it. Switching earlier leaves a window where nothing resolves,
+# which macOS caches and applications like opencode never recover from.
+set_tunnel_dns
+if dns_resolves; then
+  echo "dns: resolving through the tunnel ($TUNNEL_DNS)"
+else
+  "$VPNCTL" dns restore --in "$DNS_SNAPSHOT" >/dev/null 2>&1 || true
+  flush_dns
+  echo "warning: resolution failed after the DNS switch; reverted to the host resolvers" >&2
+fi
+
+# --- 7. arm the leak guard ------------------------------------------------
 # Enabling a block-all firewall is the one step that can take the network away,
 # so it is verified immediately: if egress does not survive, the guard is
 # flushed before this script reports success.
