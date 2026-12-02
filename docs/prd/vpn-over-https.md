@@ -132,7 +132,7 @@ Three surfaces, all thin:
 
 **Dependencies:** `mx1` as the host; `emcognito.com` on DNSCove for the `vpn` record; Caddy (Apache-2.0), `wstunnel` (BSD-3-Clause), WireGuard tools (GPL-2.0, executed not linked), the WireGuard macOS app, and a corporate proxy the operator is authorised to use.
 
-**Constraints:** Ubuntu 24.04 systemd, no containers. Apache-2.0 for this repository. The endpoint hostname is `vpn.emcognito.com`. The tunnel must survive a TLS-inspecting appliance, which rules out REALITY, NaiveProxy certificate pinning and client-certificate authentication on inspected networks.
+**Constraints:** Tailscale is blocked on the target network and cannot be a management path; the tunnel is the only remote route to mx1. Ubuntu 24.04 systemd, no containers. Apache-2.0 for this repository. The endpoint hostname is `vpn.emcognito.com`. The tunnel must survive a TLS-inspecting appliance, which rules out REALITY, NaiveProxy certificate pinning and client-certificate authentication on inspected networks.
 
 ## 8. Risks and open questions
 
@@ -146,6 +146,7 @@ Three surfaces, all thin:
 | R-006 | Under inspection the WebSocket path secret is visible to the appliance. It protects the server from being an open relay, not the tunnel contents; WireGuard keys are the real authentication. | Risk | Yoni | At review |
 | R-007 | A new domain with no history is a classification signal. The static page reduces this but does not remove it. | Risk | Yoni | Ongoing |
 | R-008 | `wg-quick` on macOS installs a host route for the WireGuard endpoint. With a loopback endpoint that route points at the LAN gateway and breaks loopback, and with catch-all AllowedIPs the tunnel's own TCP transport then routes into the tunnel and times out. The client must re-point 127.0.0.1 at lo0 and pin the server IP to the physical gateway captured before the default route changes. Verified on 2026-12-02. | Risk | Yoni | Resolved in client config |
+| R-012 | Tailscale is unavailable where this will be used, so reachability to mx1 depends on the tunnel working. A broken WireGuard config leaves no remote path and forces recovery through the provider console. Mitigation: the operator reaches the host at 10.66.0.1 over the tunnel, and a break-glass SSH forward through the HTTPS transport is evaluated for v2. | Risk | Yoni | Ongoing |
 | R-010 | `wg-quick` sets DNS on every network service with `networksetup` and does not restore the previous values on `wg-quick down`; three services were left pointed at 1.1.1.1 after a verified run on 2026-12-02. The product must not hand DNS to `wg-quick`; it sets DNS inside the tunnel scope or restores it explicitly. | Risk | Yoni | Resolved in client design |
 | R-009 | mx1 has no IPv6 path: eth0 carries no global address and there is no default IPv6 route. Carrying ::/0 blackholes IPv6, while omitting it lets IPv6 leave outside the tunnel. The client must block IPv6 while the tunnel is up rather than carry it. Verified on 2026-12-02. | Risk | Yoni | Resolved in client config |
 

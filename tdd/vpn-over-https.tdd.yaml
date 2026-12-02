@@ -3,7 +3,7 @@ feature: vpn-over-https
 title: VPN over HTTPS gateway on mx1
 source:
   prd: docs/prd/vpn-over-https.md
-  prd_sha256: "3e006557b438917130b2dcf99b68554ee0a8e67256fef9dbcb490407cc90e46e"
+  prd_sha256: "eaa37c8a04ada9d09d7a4ac614b6eba1380a043116a09006f0325626266d6f86"
 defaults:
   priority: P1
 non_goals:
@@ -659,6 +659,23 @@ requirements:
         oracle: 'rendered does not contain "::/0" in AllowedIPs and contains "block drop quick inet6 all"'
         status: red
         tags: [client, ipv6, leakguard]
+
+
+  - id: REQ-017
+    text: "The operator reaches the gateway over the tunnel at 10.66.0.1 without Tailscale, so maintenance never depends on a third-party overlay that the target network blocks."
+    priority: P0
+    prd_ref: "§7 Constraints, §8 R-012"
+    scenarios:
+      - id: SC-017-a
+        level: acceptance
+        title: SSH to the gateway address succeeds through the tunnel
+        given: an established tunnel and no Tailscale connectivity
+        when: the operator runs ssh cigan@10.66.0.1
+        then: the session lands on mx1 and reports its hostname
+        oracle: 'ssh exit code 0 and remote hostname is mx1'
+        doubles: real tunnel, Tailscale interface absent from the route decision
+        status: red
+        tags: [management, acceptance]
 
 open_questions:
   - id: OQ-001
