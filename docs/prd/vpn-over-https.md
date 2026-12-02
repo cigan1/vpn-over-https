@@ -146,7 +146,7 @@ Three surfaces, all thin:
 | R-006 | Under inspection the WebSocket path secret is visible to the appliance. It protects the server from being an open relay, not the tunnel contents; WireGuard keys are the real authentication. | Risk | Yoni | At review |
 | R-007 | A new domain with no history is a classification signal. The static page reduces this but does not remove it. | Risk | Yoni | Ongoing |
 | R-008 | `wg-quick` on macOS installs a host route for the WireGuard endpoint. With a loopback endpoint that route points at the LAN gateway and breaks loopback, and with catch-all AllowedIPs the tunnel's own TCP transport then routes into the tunnel and times out. The client must re-point 127.0.0.1 at lo0 and pin the server IP to the physical gateway captured before the default route changes. Verified on 2026-12-02. | Risk | Yoni | Resolved in client config |
-| R-012 | Tailscale is unavailable where this will be used, so reachability to mx1 depends on the tunnel working. A broken WireGuard config leaves no remote path and forces recovery through the provider console. Mitigation: the operator reaches the host at 10.66.0.1 over the tunnel, and a break-glass SSH forward through the HTTPS transport is evaluated for v2. | Risk | Yoni | Ongoing |
+| R-012 | Tailscale is unavailable where this will be used, so reachability to mx1 depends on the tunnel working. A broken WireGuard config leaves no remote path and forces recovery through the provider console. Mitigation: the operator reaches the host at 10.66.0.1 over the tunnel. A break-glass SSH forward was considered and rejected (DL-015), so recovery from a broken tunnel is the provider console, accepted deliberately. | Risk | Yoni | Ongoing |
 | R-010 | `wg-quick` sets DNS on every network service with `networksetup` and does not restore the previous values on `wg-quick down`; three services were left pointed at 1.1.1.1 after a verified run on 2026-12-02. The product must not hand DNS to `wg-quick`; it sets DNS inside the tunnel scope or restores it explicitly. | Risk | Yoni | Resolved in client design |
 | R-009 | mx1 has no IPv6 path: eth0 carries no global address and there is no default IPv6 route. Carrying ::/0 blackholes IPv6, while omitting it lets IPv6 leave outside the tunnel. The client must block IPv6 while the tunnel is up rather than carry it. Verified on 2026-12-02. | Risk | Yoni | Resolved in client config |
 
@@ -228,6 +228,7 @@ Three surfaces, all thin:
 | DL-011 | constraints | How should it install on mx1? | A. Native systemd, static binaries B. Docker Compose C. Both | A | §7, §12 |
 | DL-012 | interface | When it fails, how do you want to find out and diagnose it? | A. On-demand doctor command B. Doctor plus an uptime monitor C. Logs only | A | §5, §6 |
 | DL-013 | rollout | How should you and other people install it? | A. Signed release tarballs and install script B. Homebrew tap for the client C. Git clone and make install | A | §7, §10 |
+| DL-015 | constraints | Do you want a break-glass SSH path over 443 before you travel? | A. Add break-glass SSH over 443 B. No, keep one path only C. Defer until vpnctl exists | B | §7, §8 |
 | DL-014 | acceptance | Which stories are P0, where release fails without them? | A. The nine capability stories B. All twelve stories including the release gate, renewal and README reproducibility | B | §5 |
 
 ## Coverage
