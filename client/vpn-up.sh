@@ -12,8 +12,21 @@ set -u
 . "$(dirname "$0")/lib.sh"
 need_root
 
-[ -n "${ENDPOINT_DOMAIN:-}" ] && [ -n "${EXPECTED_IP:-}" ] || die \
-  "set ENDPOINT_DOMAIN and EXPECTED_IP in $CONFIG_FILE (copy config.example)"
+if [ -z "${ENDPOINT_DOMAIN:-}" ] || [ -z "${EXPECTED_IP:-}" ]; then
+  cat >&2 <<MISSING
+error: this Mac has no deployment config at $CONFIG_FILE
+
+Create it with the endpoint and the address traffic should leave through:
+
+  cat > $CONFIG_FILE <<'CONF'
+  ENDPOINT_DOMAIN=vpn.example.com
+  EXPECTED_IP=203.0.113.10
+  TUNNEL_DNS=1.1.1.1
+  CONF
+  chmod 600 $CONFIG_FILE
+MISSING
+  exit 1
+fi
 
 mkdir -p "$STATE_DIR"
 # Publish the deployment identity for the widget, which runs unprivileged.
