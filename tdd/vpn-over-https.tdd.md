@@ -9,11 +9,11 @@
 
 | Level | Scenarios | red | green | blocked | obsolete |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| unit | 51 | 38 | 13 | 0 | 0 |
+| unit | 52 | 38 | 14 | 0 | 0 |
 | integration | 6 | 6 | 0 | 0 | 0 |
 | contract | 5 | 5 | 0 | 0 | 0 |
 | acceptance | 2 | 2 | 0 | 0 | 0 |
-| **total** | **64** | 51 | 13 | 0 | 0 |
+| **total** | **65** | 51 | 14 | 0 | 0 |
 
 ## Non-goals
 
@@ -633,6 +633,14 @@
 - **Then** received is non-zero and equals the reported size
 - **Oracle:** rx == uint64(31.22 * 1024 * 1024)
 - **Test:** `internal/wgstat/wgstat_test.go::TestParseHumanTransferReadsNumberBeforeTheWord`
+
+#### SC-020-d — The peer-key-prefixed transfer form is parsed  `unit` `green`
+
+- **Given** a live transfer line of key tab 204364 tab 174000
+- **When** it is parsed
+- **Then** received is 204364 and sent is 174000
+- **Oracle:** rx == 204364 and tx == 174000
+- **Test:** `internal/wgstat/wgstat_test.go::TestParseTransferReadsThePeerKeyPrefixedForm`
 
 #### SC-020-c — A zero timestamp means no handshake yet  `unit` `green`
 

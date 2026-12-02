@@ -43,9 +43,11 @@ vpn_iface() {
 vpn_received() {
   if [ -x "$VPNCTL" ]; then
     "$VPNCTL" wgstat --iface "$1" 2>/dev/null | sed -n 's/^received=\([0-9]*\).*/\1/p'
-  else
-    "$WG" show "$1" transfer 2>/dev/null | awk '{print $1}'
+    return 0
   fi
+  # Fallback: each line is "key<TAB>rx<TAB>tx"; sum across peers.
+  "$WG" show "$1" transfer 2>/dev/null |
+    awk 'NF==3{s+=$2} NF==2{s+=$1} END{print s+0}'
 }
 
 services() {
@@ -69,6 +71,9 @@ teardown_now() {
         --config "$CONF")
     fi
     eval "$plan"
+    # The host is restored, so the next run must capture fresh state rather
+    # than inheriting this run's values.
+    rm -f "$DNS_SNAPSHOT" "$IPV6_SNAPSHOT"
   else
     echo "warning: $VPNCTL missing, using the built-in teardown" >&2
     "$WG_QUICK" down "$CONF" 2>/dev/null || true
@@ -77,5 +82,6 @@ teardown_now() {
     /sbin/route -n delete -inet "$EXPECTED_IP" 2>/dev/null || true
     [ -f "$PIDFILE" ] && { kill "$(cat "$PIDFILE")" 2>/dev/null || true; rm -f "$PIDFILE"; }
     pkill -x wstunnel 2>/dev/null || true
+    rm -f "$DNS_SNAPSHOT" "$IPV6_SNAPSHOT"
   fi
 }

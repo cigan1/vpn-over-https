@@ -67,14 +67,6 @@ func Plan(in Input) []Step {
 			Why:           "best-effort interface teardown",
 		})
 	}
-	if in.Interface != "" {
-		steps = append(steps, Step{
-			Argv:          []string{wgQuick, "down", in.Interface},
-			IgnoreFailure: true,
-			Why:           "teardown by interface name when the config name differs",
-		})
-	}
-
 	// Unconditional. These two routes are what blackhole IPv4 when left behind.
 	for _, r := range []string{"0.0.0.0/1", "128.0.0.0/1"} {
 		steps = append(steps, Step{

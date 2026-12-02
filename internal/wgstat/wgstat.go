@@ -13,18 +13,42 @@ import (
 	"strings"
 )
 
-// ParseTransfer parses `wg show <iface> transfer`, which prints two byte counts
-// separated by whitespace: received then sent.
+// ParseTransfer parses `wg show <iface> transfer`.
+//
+// Each line is "<peer-public-key>\t<rx-bytes>\t<tx-bytes>", not a bare pair:
+// the key prefix is what made the first version fail on a live tunnel. A bare
+// "<rx>\t<tx>" pair is also accepted, and multiple peers are summed.
 func ParseTransfer(out string) (rx, tx uint64, err error) {
-	fields := strings.Fields(strings.TrimSpace(out))
-	if len(fields) < 2 {
-		return 0, 0, fmt.Errorf("wgstat: expected two byte counts, got %q", strings.TrimSpace(out))
+	lines := 0
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		f := strings.Fields(line)
+		var r, s string
+		switch len(f) {
+		case 3: // key, rx, tx
+			r, s = f[1], f[2]
+		case 2: // rx, tx
+			r, s = f[0], f[1]
+		default:
+			return 0, 0, fmt.Errorf("wgstat: unexpected transfer line %q", line)
+		}
+		rv, err := strconv.ParseUint(r, 10, 64)
+		if err != nil {
+			return 0, 0, fmt.Errorf("wgstat: received count %q: %w", r, err)
+		}
+		sv, err := strconv.ParseUint(s, 10, 64)
+		if err != nil {
+			return 0, 0, fmt.Errorf("wgstat: sent count %q: %w", s, err)
+		}
+		rx += rv
+		tx += sv
+		lines++
 	}
-	if rx, err = strconv.ParseUint(fields[0], 10, 64); err != nil {
-		return 0, 0, fmt.Errorf("wgstat: received count %q: %w", fields[0], err)
-	}
-	if tx, err = strconv.ParseUint(fields[1], 10, 64); err != nil {
-		return 0, 0, fmt.Errorf("wgstat: sent count %q: %w", fields[1], err)
+	if lines == 0 {
+		return 0, 0, fmt.Errorf("wgstat: no transfer data in %q", strings.TrimSpace(out))
 	}
 	return rx, tx, nil
 }

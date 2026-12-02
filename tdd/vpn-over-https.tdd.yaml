@@ -810,6 +810,17 @@ requirements:
         test_ref: internal/wgstat/wgstat_test.go::TestParseHumanTransferReadsNumberBeforeTheWord
         red_verified: 2026-12-02
         tags: [wgstat, regression]
+      - id: SC-020-d
+        level: unit
+        title: The peer-key-prefixed transfer form is parsed
+        given: a live transfer line of key tab 204364 tab 174000
+        when: it is parsed
+        then: received is 204364 and sent is 174000
+        oracle: 'rx == 204364 and tx == 174000'
+        status: green
+        test_ref: internal/wgstat/wgstat_test.go::TestParseTransferReadsThePeerKeyPrefixedForm
+        red_verified: 2026-12-02
+        tags: [wgstat, regression]
       - id: SC-020-c
         level: unit
         title: A zero timestamp means no handshake yet

@@ -193,7 +193,7 @@ func cmdTeardown(args []string) error {
 		}
 		line := strings.Join(s.Argv, " ")
 		if s.IgnoreFailure {
-			line += " || true"
+			line += " 2>/dev/null || true"
 		}
 		fmt.Printf("%s  # %s\n", line, s.Why)
 	}

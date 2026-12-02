@@ -12,6 +12,29 @@ func TestParseTransferReadsTwoByteCounts(t *testing.T) {
 	}
 }
 
+// The real format, captured from a live tunnel: the peer key comes first.
+func TestParseTransferReadsThePeerKeyPrefixedForm(t *testing.T) {
+	out := "b9YNCBcd+tBJkISVY3FB4c/9ksfO8MAJb2kBTG2IYl8=\t204364\t174000\n"
+	rx, tx, err := ParseTransfer(out)
+	if err != nil {
+		t.Fatalf("ParseTransfer: %v", err)
+	}
+	if rx != 204364 || tx != 174000 {
+		t.Errorf("got rx=%d tx=%d, want 204364/174000", rx, tx)
+	}
+}
+
+func TestParseTransferSumsMultiplePeers(t *testing.T) {
+	out := "keyA\t100\t10\nkeyB\t200\t20\n"
+	rx, tx, err := ParseTransfer(out)
+	if err != nil {
+		t.Fatalf("ParseTransfer: %v", err)
+	}
+	if rx != 300 || tx != 30 {
+		t.Errorf("got %d/%d, want 300/30", rx, tx)
+	}
+}
+
 func TestParseTransferHandlesZero(t *testing.T) {
 	rx, tx, err := ParseTransfer("0\t0")
 	if err != nil {

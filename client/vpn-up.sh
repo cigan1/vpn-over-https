@@ -19,7 +19,7 @@ if IFACE=$(vpn_iface); then
 fi
 
 # --- 1. snapshot host state ------------------------------------------------
-if [ -x "$VPNCTL" ]; then
+if [ -x "$VPNCTL" ] && [ ! -f "$DNS_SNAPSHOT" ]; then
   set -- dns save --out "$DNS_SNAPSHOT"
   for s in $(services); do set -- "$@" --service "$s"; done
   "$VPNCTL" "$@" || echo "warning: could not snapshot DNS" >&2
@@ -27,11 +27,11 @@ else
   echo "warning: $VPNCTL missing; DNS cannot be snapshotted" >&2
 fi
 
-: > "$IPV6_SNAPSHOT"
+[ -f "$IPV6_SNAPSHOT" ] || : > "$IPV6_SNAPSHOT"
 for s in $(services); do
   mode=$(ipv6_mode "$s")
   [ -n "$mode" ] || continue
-  printf '%s\t%s\n' "$s" "$mode" >> "$IPV6_SNAPSHOT"
+  grep -q "^$s	" "$IPV6_SNAPSHOT" 2>/dev/null || printf '%s\t%s\n' "$s" "$mode" >> "$IPV6_SNAPSHOT"
   # There is no IPv6 path through the gateway: carrying it blackholes, leaving
   # it on leaks. Switch it off for the duration and restore it on the way down.
   [ "$mode" = "automatic" ] && networksetup -setv6off "$s" 2>/dev/null || true
@@ -63,26 +63,31 @@ kill -0 "$(cat "$PIDFILE")" 2>/dev/null || {
 IFACE=$(vpn_iface) || { teardown_now; die "tunnel interface not found"; }
 echo "tunnel interface: $IFACE"
 
-printf 'waiting for handshake'
+# --- 5. prove it -----------------------------------------------------------
+# The byte counter is a hint; the egress address is the promise. Waiting on the
+# counter alone once killed a tunnel that had already moved 20 MiB.
+printf 'waiting for the tunnel'
 i=0
-while [ $i -lt 25 ]; do
-  [ "$(vpn_received "$IFACE")" -gt 0 ] 2>/dev/null && { echo " (${i}s)"; break; }
+EGRESS=""
+while [ $i -lt 30 ]; do
+  rx=$(vpn_received "$IFACE" 2>/dev/null || true)
+  if [ -n "${rx:-}" ] && [ "$rx" -gt 0 ] 2>/dev/null; then
+    printf ' (traffic after %ss)' "$i"; EGRESS=ready; break
+  fi
+  EGRESS=$(curl -4 -s --max-time 4 https://api.ipify.org 2>/dev/null || true)
+  [ "$EGRESS" = "$EXPECTED_IP" ] && { printf ' (egress after %ss)' "$i"; break; }
   printf '.'; sleep 1; i=$((i+1))
 done
-if [ "$i" -ge 25 ]; then
-  echo
-  "$WG" show "$IFACE" >&2
-  tail -5 "$STATE_DIR/wstunnel.log" >&2
-  teardown_now
-  die "no handshake after 25s"
-fi
+echo
 
-# --- 5. prove it -----------------------------------------------------------
-EGRESS=$(curl -4 -s --max-time 15 https://api.ipify.org)
-echo "egress: ${EGRESS:-<empty>}"
+[ "$EGRESS" = "ready" ] && EGRESS=$(curl -4 -s --max-time 15 https://api.ipify.org)
 if [ "$EGRESS" != "$EXPECTED_IP" ]; then
+  "$WG" show "$IFACE" >&2 || true
+  [ -f "$STATE_DIR/wgstat.debug" ] && { echo "wg said:" >&2; cat "$STATE_DIR/wgstat.debug" >&2; }
+  tail -5 "$STATE_DIR/wstunnel.log" >&2
   teardown_now
   die "egress is ${EGRESS:-unknown}, expected $EXPECTED_IP"
 fi
+echo "egress: $EGRESS"
 echo "OK - IPv4 leaves through $EXPECTED_IP"
 echo "off: sudo $(dirname "$0")/vpn-down.sh"
