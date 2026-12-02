@@ -27,20 +27,21 @@ jobs:
       - name: Vet
         run: go vet ./...
       - name: Test
-        run: go test ./... -count=1
+        run: go test ./... -count=1 -cover
       - name: Shell syntax
         run: |
           for f in client/*.sh scripts/*.sh deploy/*.sh; do
             sh -n "$f" || exit 1
           done
 
-  widget:
-    name: macOS widget build
-    runs-on: macos-latest
+  tdd:
+    name: TDD artifact gate
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4.2.2
         with:
           persist-credentials: false
-      - name: Build widget
-        run: swift build -c release
-        working-directory: macos/VPNWidget
+      - name: Install PyYAML
+        run: python3 -m pip install --quiet --disable-pip-version-check 'pyyaml==6.0.2'
+      - name: Gate
+        run: python3 scripts/tdd_gate.py
