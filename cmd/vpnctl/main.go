@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cigan1/vpn-over-https/internal/config"
 	"github.com/cigan1/vpn-over-https/internal/dnsstate"
 	"github.com/cigan1/vpn-over-https/internal/leakguard"
 	"github.com/cigan1/vpn-over-https/internal/status"
@@ -43,6 +44,10 @@ func main() {
 		err = cmdStatus(os.Args[2:])
 	case "leakguard":
 		err = cmdLeakguard(os.Args[2:])
+	case "peer":
+		err = cmdPeer(os.Args[2:])
+	case "render":
+		err = cmdRender(os.Args[2:])
 	case "wgstat":
 		err = cmdWgstat(os.Args[2:])
 	case "version":
@@ -65,6 +70,11 @@ func usage() {
 
 Usage:
   vpnctl status [--out FILE] [--state DIR] [--expected-egress IP]
+  vpnctl peer add NAME [--config PATH] [--out DIR] [--domain D --path-secret S] [--rotate]
+  vpnctl peer list [--config PATH]
+  vpnctl peer revoke NAME [--config PATH]
+  vpnctl render wireguard --private-key FILE [--config PATH]
+  vpnctl render caddy --acme-email ADDR [--config PATH]
   vpnctl leakguard enable --iface NAME --endpoint IP --state DIR [--proxy HOST:PORT ...] [--no-lan]
   vpnctl leakguard disable --state DIR
   vpnctl leakguard status --state DIR
@@ -397,4 +407,166 @@ func cmdLeakguard(args []string) error {
 	default:
 		return fmt.Errorf("leakguard %q is not a command", args[0])
 	}
+}
+
+// loadOrInit reads the deployment config, or starts one when this is the first
+// enrolment on a host. Creating it silently would hide a missing domain, so the
+// identity has to be supplied here.
+func loadOrInit(path, domain, secret string) (config.Config, error) {
+	c, err := config.Load(path)
+	if err == nil {
+		return c, nil
+	}
+	if !os.IsNotExist(err) {
+		return c, err
+	}
+	if domain == "" || secret == "" {
+		return c, fmt.Errorf("no config at %s; first run needs --domain and --path-secret", path)
+	}
+	c = config.Default()
+	c.Domain, c.PathSecret = domain, secret
+	return c, nil
+}
+
+func cmdPeer(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("peer needs add, list or revoke")
+	}
+	switch args[0] {
+	case "add":
+		fs := flag.NewFlagSet("peer add", flag.ContinueOnError)
+		cfgPath := fs.String("config", "/etc/vpn-over-https/config.json", "deployment config")
+		outDir := fs.String("out", ".", "where to write the client profile")
+		domain := fs.String("domain", "", "endpoint domain, for the first enrolment only")
+		secret := fs.String("path-secret", "", "tunnel path secret, for the first enrolment only")
+		rotate := fs.Bool("rotate", false, "replace an existing peer's key")
+		rest := args[1:]
+		name := ""
+		if len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
+			name, rest = rest[0], rest[1:]
+		}
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		if name == "" && fs.NArg() > 0 {
+			name = fs.Arg(0)
+		}
+		if name == "" {
+			return fmt.Errorf("peer add needs a name")
+		}
+
+		c, err := loadOrInit(*cfgPath, *domain, *secret)
+		if err != nil {
+			return err
+		}
+		if *rotate {
+			if p := c.Find(name); p != nil {
+				p.Revoked = true
+			}
+		}
+		peer, priv, err := c.AddEnrolment(config.WGGenerator{}, name, time.Now())
+		if err != nil {
+			return err
+		}
+		profile := c.RenderClientProfile(peer, priv, "(server public key)", "$(cat /tmp/vpn-gw)")
+		path := filepath.Join(*outDir, name+".conf")
+		if err := config.WriteProfile(path, profile); err != nil {
+			return err
+		}
+		if err := c.Save(*cfgPath); err != nil {
+			return err
+		}
+		// The private key goes to the profile and nowhere else.
+		fmt.Printf("peer %s enrolled at %s\nprofile: %s (mode 0600)\n", peer.Name, peer.Address, path)
+		return nil
+	case "list":
+		fs := flag.NewFlagSet("peer list", flag.ContinueOnError)
+		cfgPath := fs.String("config", "/etc/vpn-over-https/config.json", "deployment config")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		c, err := loadOrInit(*cfgPath, "", "")
+		if err != nil {
+			if os.IsNotExist(err) {
+				fmt.Println("no peers")
+				return nil
+			}
+			return err
+		}
+		for _, p := range c.Peers {
+			state := "active"
+			if p.Revoked {
+				state = "revoked"
+			}
+			fmt.Printf("%-16s %-16s %s\n", p.Name, p.Address, state)
+		}
+		return nil
+	case "revoke":
+		fs := flag.NewFlagSet("peer revoke", flag.ContinueOnError)
+		cfgPath := fs.String("config", "/etc/vpn-over-https/config.json", "deployment config")
+		rest := args[1:]
+		name := ""
+		if len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
+			name, rest = rest[0], rest[1:]
+		}
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		if name == "" && fs.NArg() > 0 {
+			name = fs.Arg(0)
+		}
+		if name == "" {
+			return fmt.Errorf("peer revoke needs a name")
+		}
+		c, err := config.Load(*cfgPath)
+		if err != nil {
+			return err
+		}
+		if err := c.Revoke(name); err != nil {
+			return err
+		}
+		if err := c.Save(*cfgPath); err != nil {
+			return err
+		}
+		fmt.Printf("peer %s revoked\n", name)
+		return nil
+	default:
+		return fmt.Errorf("peer %q is not a command", args[0])
+	}
+}
+
+func cmdRender(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("render needs wireguard or caddy")
+	}
+	fs := flag.NewFlagSet("render", flag.ContinueOnError)
+	cfgPath := fs.String("config", "/etc/vpn-over-https/config.json", "deployment config")
+	keyFile := fs.String("private-key", "", "server private key file")
+	acme := fs.String("acme-email", "", "ACME contact address")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	c, err := config.Load(*cfgPath)
+	if err != nil {
+		return err
+	}
+	switch args[0] {
+	case "wireguard":
+		if *keyFile == "" {
+			return fmt.Errorf("render wireguard needs --private-key")
+		}
+		key, err := os.ReadFile(*keyFile)
+		if err != nil {
+			return err
+		}
+		fmt.Print(c.RenderServerWireGuard(strings.TrimSpace(string(key))))
+	case "caddy":
+		if *acme == "" {
+			return fmt.Errorf("render caddy needs --acme-email")
+		}
+		fmt.Print(c.RenderCaddyfile(*acme))
+	default:
+		return fmt.Errorf("render %q is not a target", args[0])
+	}
+	return nil
 }

@@ -185,6 +185,28 @@ kill switch will close that gap; until it exists, do not rely on this for IPv6 p
 | macOS menu bar widget | Working — lives only while the tunnel is up |
 | Community files, CI, Scorecard | `LICENSE`, `MAINTAINERS.md` |
 
+## Managing peers
+
+Peers live in a config file, not in hand-edited WireGuard text:
+
+```sh
+# first enrolment on a host also initialises the deployment config
+sudo bin/vpnctl peer add macbook --config /etc/vpn-over-https/config.json \
+  --out /tmp --domain vpn.example.com --path-secret "$(cat /etc/vpn-over-https/path-secret)"
+
+sudo bin/vpnctl peer list   --config /etc/vpn-over-https/config.json
+sudo bin/vpnctl peer revoke macbook --config /etc/vpn-over-https/config.json
+```
+
+The generated profile is written `0600` and the private key never reaches
+stdout. Revoking keeps the record so a reappearing key is recognisable, and the
+rendered server config stops including it:
+
+```sh
+sudo bin/vpnctl render wireguard --private-key /etc/vpn-over-https/keys/server.key
+sudo bin/vpnctl render caddy --acme-email admin@example.com
+```
+
 ## Menu bar widget
 
 A SwiftUI menu bar app showing tunnel state, uptime, throughput, egress

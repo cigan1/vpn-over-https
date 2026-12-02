@@ -97,7 +97,9 @@ requirements:
         when: a peer named macbook is added
         then: the peer receives 10.66.0.2 and is recorded by name
         oracle: 'peer.Address == "10.66.0.2/32" and store.Has("macbook")'
-        status: red
+        status: green
+        test_ref: internal/config/config_test.go::TestFirstPeerGetsTheFirstFreeAddress
+        red_verified: 2026-12-02
         tags: [peers, keys]
       - id: SC-003-b
         test_ref: "internal/vpn_over_https.tdd.go::SC-003-b"
@@ -107,7 +109,9 @@ requirements:
         when: a peer named mac-mini is added
         then: it receives 10.66.0.3 and macbook is untouched
         oracle: 'newPeer.Address == "10.66.0.3/32" and existing "macbook" still has 10.66.0.2/32'
-        status: red
+        status: green
+        test_ref: internal/config/config_test.go::TestSecondPeerGetsTheNextAddressWithoutMovingTheFirst
+        red_verified: 2026-12-02
         tags: [peers, keys]
       - id: SC-003-c
         test_ref: "internal/vpn_over_https.tdd.go::SC-003-c"
@@ -117,7 +121,9 @@ requirements:
         when: macbook is added again without rotate
         then: the command refuses and does not replace the existing key
         oracle: 'err is PeerExists with name macbook, exit code 4, and the stored public key is unchanged'
-        status: red
+        status: green
+        test_ref: internal/config/config_test.go::TestDuplicateNameIsRefusedAndTheKeyIsUntouched
+        red_verified: 2026-12-02
         negative: true
         tags: [peers, errors]
       - id: SC-003-d
@@ -128,7 +134,9 @@ requirements:
         when: the profile file is written
         then: the file mode is 0600 and the private key appears in the file
         oracle: 'stat.Mode().Perm() == 0o600 and file contains "PrivateKey"'
-        status: red
+        status: green
+        test_ref: internal/config/config_test.go::TestProfileIsWrittenOwnerReadableOnly
+        red_verified: 2026-12-02
         tags: [peers, secrets]
       - id: SC-003-e
         test_ref: "internal/vpn_over_https.tdd.go::SC-003-e"
@@ -138,7 +146,9 @@ requirements:
         when: the command renders its human output
         then: the private key does not appear in the printed output
         oracle: 'stdout does not contain the generated private key string and file does'
-        status: red
+        status: green
+        test_ref: internal/config/config_test.go::TestSummaryCarriesNoKeyMaterial
+        red_verified: 2026-12-02
         tags: [peers, secrets]
 
   - id: REQ-004
@@ -480,7 +490,9 @@ requirements:
         when: macbook is revoked
         then: the rendered peer list contains only mac-mini
         oracle: 'len(renderedPeers) == 1 and renderedPeers[0].Name == "mac-mini"'
-        status: red
+        status: green
+        test_ref: internal/config/config_test.go::TestRevokeKeepsTheOtherPeers
+        red_verified: 2026-12-02
         tags: [peers, revoke]
       - id: SC-012-b
         test_ref: "internal/vpn_over_https.tdd.go::SC-012-b"
@@ -490,7 +502,9 @@ requirements:
         when: a peer named ipad is revoked
         then: it exits 4 with a message listing macbook and mac-mini
         oracle: 'exit code 4 and message contains "macbook" and "mac-mini"'
-        status: red
+        status: green
+        test_ref: internal/config/config_test.go::TestRevokingAnUnknownPeerListsTheEnrolledOnes
+        red_verified: 2026-12-02
         negative: true
         tags: [peers, errors]
       - id: SC-012-c
@@ -501,7 +515,9 @@ requirements:
         when: the WireGuard server config is rendered
         then: the macbook public key does not appear
         oracle: 'rendered does not contain macbook public key and does contain mac-mini key'
-        status: red
+        status: green
+        test_ref: internal/config/config_test.go::TestRevokedPeerIsAbsentFromTheRenderedConfig
+        red_verified: 2026-12-02
         tags: [peers, config]
 
   - id: REQ-013
@@ -538,7 +554,9 @@ requirements:
         when: the Caddyfile is rendered
         then: the site block names the domain, serves the static root and proxies the secret path
         oracle: 'rendered contains "vpn.example.com {" and "root * " and "reverse_proxy 127.0.0.1:8081"'
-        status: red
+        status: green
+        test_ref: internal/config/config_test.go::TestCaddyfileServesTheDomainAndForwardsTheTunnelPath
+        red_verified: 2026-12-02
         tags: [caddy, config]
 
   - id: REQ-014
@@ -555,7 +573,9 @@ requirements:
         when: the WireGuard config is rendered
         then: the interface MTU is 1280
         oracle: 'rendered contains "MTU = 1280"'
-        status: red
+        status: green
+        test_ref: internal/config/config_test.go::TestServerConfigCarriesMTU
+        red_verified: 2026-12-02
         tags: [wireguard, nfr]
       - id: SC-014-b
         test_ref: "internal/vpn_over_https.tdd.go::SC-014-b"
@@ -565,7 +585,9 @@ requirements:
         when: the WireGuard and wstunnel configs are rendered
         then: both bind 127.0.0.1 and neither binds 0.0.0.0
         oracle: 'rendered contains "127.0.0.1:51820" and does not contain "0.0.0.0"'
-        status: red
+        status: green
+        test_ref: internal/config/config_test.go::TestServerConfigBindsNoPublicAddress
+        red_verified: 2026-12-02
         tags: [wireguard, nfr]
       - id: SC-014-c
         test_ref: "internal/vpn_over_https.tdd.go::SC-014-c"
@@ -575,7 +597,9 @@ requirements:
         when: the ACME settings are inspected
         then: renewal is attempted at 30 days remaining
         oracle: 'rendered contains "renew_before 720h"'
-        status: red
+        status: green
+        test_ref: internal/config/config_test.go::TestCaddyfileRenewsThirtyDaysBeforeExpiry
+        red_verified: 2026-12-02
         tags: [caddy, nfr]
 
   - id: REQ-015
