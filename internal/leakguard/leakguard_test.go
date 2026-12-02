@@ -6,14 +6,14 @@ import (
 )
 
 func TestRulesetPermitsLoopbackTunnelAndEndpoint(t *testing.T) {
-	out, err := Render(Config{TunnelIface: "utun4", EndpointIP: "104.131.180.113"})
+	out, err := Render(Config{TunnelIface: "utun4", EndpointIP: "203.0.113.10"})
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
 	for _, want := range []string{
 		"pass out quick on lo0 all",
 		"pass out quick on utun4 all",
-		"pass out quick inet proto tcp to 104.131.180.113 port 443",
+		"pass out quick inet proto tcp to 203.0.113.10 port 443",
 		"block drop out quick all",
 	} {
 		if !strings.Contains(out, want) {
@@ -27,7 +27,7 @@ func TestRulesetPermitsLoopbackTunnelAndEndpoint(t *testing.T) {
 func TestEveryPassPrecedesTheTerminalBlock(t *testing.T) {
 	out, err := Render(Config{
 		TunnelIface: "utun4",
-		EndpointIP:  "104.131.180.113",
+		EndpointIP:  "203.0.113.10",
 		Proxies:     []string{"proxy.corp:8080"},
 		BlockIPv6:   true,
 	})
@@ -49,7 +49,7 @@ func TestEveryPassPrecedesTheTerminalBlock(t *testing.T) {
 }
 
 func TestIPv6IsBlockedWhenRequested(t *testing.T) {
-	out, err := Render(Config{TunnelIface: "utun4", EndpointIP: "104.131.180.113", BlockIPv6: true})
+	out, err := Render(Config{TunnelIface: "utun4", EndpointIP: "203.0.113.10", BlockIPv6: true})
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
@@ -59,7 +59,7 @@ func TestIPv6IsBlockedWhenRequested(t *testing.T) {
 }
 
 func TestIPv6RuleIsAbsentWhenNotRequested(t *testing.T) {
-	out, _ := Render(Config{TunnelIface: "utun4", EndpointIP: "104.131.180.113"})
+	out, _ := Render(Config{TunnelIface: "utun4", EndpointIP: "203.0.113.10"})
 	if strings.Contains(out, "inet6") {
 		t.Errorf("unexpected IPv6 rule\n%s", out)
 	}
@@ -68,7 +68,7 @@ func TestIPv6RuleIsAbsentWhenNotRequested(t *testing.T) {
 func TestProxyIsAllowedAndSorted(t *testing.T) {
 	out, err := Render(Config{
 		TunnelIface: "utun4",
-		EndpointIP:  "104.131.180.113",
+		EndpointIP:  "203.0.113.10",
 		Proxies:     []string{"zproxy:3128", "aproxy:8080"},
 	})
 	if err != nil {

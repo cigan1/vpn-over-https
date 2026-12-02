@@ -3,7 +3,7 @@ feature: vpn-over-https
 title: VPN over HTTPS gateway on mx1
 source:
   prd: docs/prd/vpn-over-https.md
-  prd_sha256: "90cce85cb5f1d66ba2817c2f1a71faf5c100ea76e2dd4810c0907316e1c672bd"
+  prd_sha256: "fb9d5dc9a90ef5ca6cbdc45b8af8123acd2c84c6a90ada8d23d4b3a5b333c788"
 defaults:
   priority: P1
 non_goals:
@@ -150,10 +150,10 @@ requirements:
         test_ref: "internal/vpn_over_https.tdd.go::SC-004-a"
         level: unit
         title: Client config uses the wss endpoint and loopback UDP forward
-        given: a profile with endpoint vpn.emcognito.com and secret path s3cr3t
+        given: a profile with endpoint vpn.example.com and secret path s3cr3t
         when: the client config is rendered
         then: it targets wss on port 443 with that path and forwards udp to 127.0.0.1:51820
-        oracle: 'config contains "wss://vpn.emcognito.com:443" and "s3cr3t" and "udp://51820:127.0.0.1:51820"'
+        oracle: 'config contains "wss://vpn.example.com:443" and "s3cr3t" and "udp://51820:127.0.0.1:51820"'
         status: red
         tags: [client, config]
       - id: SC-004-b
@@ -176,7 +176,7 @@ requirements:
         test_ref: "internal/vpn_over_https.tdd.go::SC-005-a"
         level: unit
         title: Egress check passes when observed equals expected
-        given: an echo response carrying 104.131.180.113 and an expected value of the same
+        given: an echo response carrying 203.0.113.10 and an expected value of the same
         when: the egress check runs
         then: it reports pass
         oracle: 'check.State == "pass"'
@@ -187,10 +187,10 @@ requirements:
         test_ref: "internal/vpn_over_https.tdd.go::SC-005-b"
         level: unit
         title: Egress check fails and names both addresses when they differ
-        given: an echo response carrying 203.0.113.9 and an expected value of 104.131.180.113
+        given: an echo response carrying 203.0.113.9 and an expected value of 203.0.113.10
         when: the egress check runs
         then: it reports fail and the message contains both addresses
-        oracle: 'check.State == "fail" and message contains "203.0.113.9" and "104.131.180.113"'
+        oracle: 'check.State == "fail" and message contains "203.0.113.9" and "203.0.113.10"'
         doubles: local HTTP server
         status: red
         negative: true
@@ -227,8 +227,8 @@ requirements:
         title: CONNECT through an authenticating proxy reaches the upgrade
         given: a local CONNECT proxy requiring basic credentials
         when: the client connects through it with credentials supplied
-        then: the proxy records a CONNECT to vpn.emcognito.com:443 and the client reaches connected
-        oracle: 'proxy.Requests == ["CONNECT vpn.emcognito.com:443"] and client.State == "connected"'
+        then: the proxy records a CONNECT to vpn.example.com:443 and the client reaches connected
+        oracle: 'proxy.Requests == ["CONNECT vpn.example.com:443"] and client.State == "connected"'
         doubles: local CONNECT stub, fake upstream wstunnel
         status: red
         tags: [proxy, integration]
@@ -255,7 +255,7 @@ requirements:
         level: unit
         title: PAC returning PROXY yields that proxy
         given: a PAC file whose FindProxyForURL returns PROXY corp-proxy:8080
-        when: it is evaluated for https://vpn.emcognito.com
+        when: it is evaluated for https://vpn.example.com
         then: the resolved proxy is corp-proxy on 8080
         oracle: 'resolved.Kind == "proxy" and resolved.Host == "corp-proxy" and resolved.Port == 8080'
         status: red
@@ -534,10 +534,10 @@ requirements:
         test_ref: "internal/vpn_over_https.tdd.go::SC-013-c"
         level: unit
         title: Caddy config enables automatic HTTPS for the domain
-        given: an endpoint domain of vpn.emcognito.com and a site root
+        given: an endpoint domain of vpn.example.com and a site root
         when: the Caddyfile is rendered
         then: the site block names the domain, serves the static root and proxies the secret path
-        oracle: 'rendered contains "vpn.emcognito.com {" and "root * " and "reverse_proxy 127.0.0.1:8081"'
+        oracle: 'rendered contains "vpn.example.com {" and "root * " and "reverse_proxy 127.0.0.1:8081"'
         status: red
         tags: [caddy, config]
 
@@ -592,7 +592,9 @@ requirements:
         when: the compliance check runs
         then: README LICENSE CHANGELOG CONTRIBUTING CODE_OF_CONDUCT SECURITY MAINTAINERS SUPPORT and dependabot config all exist
         oracle: 'every required path resolves with a non-empty file'
-        status: red
+        status: green
+        test_ref: internal/compliance/compliance_test.go::TestRequiredCommunityFilesExist
+        red_verified: 2026-12-02
         tags: [oss, compliance]
       - id: SC-015-b
         test_ref: "internal/vpn_over_https.tdd.go::SC-015-b"
@@ -602,7 +604,9 @@ requirements:
         when: the licence check runs
         then: LICENSE contains the Apache License 2.0 text and every package metadata file declares Apache-2.0
         oracle: 'LICENSE contains "Apache License" and "Version 2.0" and spdx == "Apache-2.0"'
-        status: red
+        status: green
+        test_ref: internal/compliance/compliance_test.go::TestLicenceIsApache20
+        red_verified: 2026-12-02
         tags: [oss, licence]
       - id: SC-015-c
         test_ref: "internal/vpn_over_https.tdd.go::SC-015-c"
@@ -612,7 +616,9 @@ requirements:
         when: the workflow audit runs
         then: every uses entry has a 40 character SHA and no workflow has write-all permissions
         oracle: 'pinned_violations == 0 and broad_permissions == 0'
-        status: red
+        status: green
+        test_ref: internal/compliance/compliance_test.go::TestEveryWorkflowActionIsPinnedToASHA
+        red_verified: 2026-12-02
         tags: [oss, supply-chain]
       - id: SC-015-d
         test_ref: "internal/vpn_over_https.tdd.go::SC-015-d"
@@ -622,7 +628,9 @@ requirements:
         when: the risky-file check runs
         then: no env file private key kubeconfig or credential store is present
         oracle: 'risky_hits == 0'
-        status: red
+        status: green
+        test_ref: internal/compliance/compliance_test.go::TestNoRiskyFileIsTracked
+        red_verified: 2026-12-02
         negative: true
         tags: [oss, secrets]
       - id: SC-015-e
@@ -633,7 +641,9 @@ requirements:
         when: the docs check compares them
         then: every vpnctl verb mentioned in the README is accepted by the binary
         oracle: 'unknown_verbs == 0'
-        status: red
+        status: green
+        test_ref: internal/compliance/compliance_test.go::TestEveryDocumentedVerbExists
+        red_verified: 2026-12-02
         tags: [oss, docs]
 
 
@@ -646,10 +656,10 @@ requirements:
       - id: SC-016-a
         level: unit
         title: Loopback is re-pointed at lo0 and the server IP pinned to the captured gateway
-        given: a captured physical gateway of 192.168.86.1 and a server IP of 104.131.180.113
+        given: a captured physical gateway of 192.168.86.1 and a server IP of 203.0.113.10
         when: the client routing plan is rendered
-        then: it contains a host route for 127.0.0.1 via lo0 and a host route for 104.131.180.113 via 192.168.86.1
-        oracle: 'plan contains "127.0.0.1 -interface lo0" and "104.131.180.113 -gateway 192.168.86.1"'
+        then: it contains a host route for 127.0.0.1 via lo0 and a host route for 203.0.113.10 via 192.168.86.1
+        oracle: 'plan contains "127.0.0.1 -interface lo0" and "203.0.113.10 -gateway 192.168.86.1"'
         status: red
         tags: [client, routing]
       - id: SC-016-b

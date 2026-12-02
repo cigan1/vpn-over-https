@@ -12,7 +12,15 @@ STATE_DIR="$VPN_DIR/state"
 PIDFILE="$STATE_DIR/wstunnel.pid"
 DNS_SNAPSHOT="$STATE_DIR/dns.json"
 IPV6_SNAPSHOT="$STATE_DIR/ipv6.tsv"
-EXPECTED_IP="${EXPECTED_IP:-104.131.180.113}"
+# Deployment identity. Kept in ~/.vpn-over-https/config so this repository
+# carries nobody's domain or address. See config.example.
+CONFIG_FILE="$VPN_DIR/config"
+config_get() {
+  [ -f "$CONFIG_FILE" ] || return 0
+  sed -n "s/^$1=//p" "$CONFIG_FILE" | head -1
+}
+ENDPOINT_DOMAIN="${ENDPOINT_DOMAIN:-$(config_get ENDPOINT_DOMAIN)}"
+EXPECTED_IP="${EXPECTED_IP:-$(config_get EXPECTED_IP)}"
 WG=/opt/homebrew/bin/wg
 WG_QUICK=/opt/homebrew/bin/wg-quick
 WSTUNNEL=/opt/homebrew/bin/wstunnel

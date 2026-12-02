@@ -32,7 +32,7 @@ func indexOf(steps []Step, needle string) int {
 // The regression this package was created for: no interface, but the routes
 // must still be removed or the host has no IPv4.
 func TestSplitRoutesAreRemovedWithoutAnInterface(t *testing.T) {
-	plan := text(Plan(Input{ConfigPath: "/tmp/macbook.conf", EndpointIP: "104.131.180.113"}))
+	plan := text(Plan(Input{ConfigPath: "/tmp/macbook.conf", EndpointIP: "203.0.113.10"}))
 	for _, want := range []string{
 		"route -n delete -inet 0.0.0.0/1",
 		"route -n delete -inet 128.0.0.0/1",
@@ -44,7 +44,7 @@ func TestSplitRoutesAreRemovedWithoutAnInterface(t *testing.T) {
 }
 
 func TestLoopbackIsRepaired(t *testing.T) {
-	plan := text(Plan(Input{EndpointIP: "104.131.180.113"}))
+	plan := text(Plan(Input{EndpointIP: "203.0.113.10"}))
 	if !strings.Contains(plan, "127.0.0.1") || !strings.Contains(plan, "lo0") {
 		t.Errorf("plan does not repair loopback\n%s", plan)
 	}
@@ -84,7 +84,7 @@ func TestPlanIsIdempotent(t *testing.T) {
 	in := Input{
 		Interface:  "utun4",
 		ConfigPath: "/tmp/macbook.conf",
-		EndpointIP: "104.131.180.113",
+		EndpointIP: "203.0.113.10",
 		Pid:        4242,
 		PidFile:    "/tmp/wstunnel.pid",
 		DNS:        []DNSState{{Service: "Wi-Fi", Servers: []string{"1.1.1.1"}}},
@@ -103,7 +103,7 @@ func TestPlanIsIdempotent(t *testing.T) {
 // looks like a hung teardown.
 func TestRouteRemovalPrecedesStateRestoration(t *testing.T) {
 	steps := Plan(Input{
-		EndpointIP: "104.131.180.113",
+		EndpointIP: "203.0.113.10",
 		DNS:        []DNSState{{Service: "Wi-Fi", Servers: []string{"1.1.1.1"}}},
 	})
 	route := indexOf(steps, "0.0.0.0/1")
@@ -118,7 +118,7 @@ func TestRouteRemovalPrecedesStateRestoration(t *testing.T) {
 
 // The up path must be able to reuse the same plan for rollback.
 func TestRollbackPlanIsTheTeardownPlan(t *testing.T) {
-	in := Input{EndpointIP: "104.131.180.113", Pid: 7, PidFile: "/tmp/p"}
+	in := Input{EndpointIP: "203.0.113.10", Pid: 7, PidFile: "/tmp/p"}
 	plan := text(Plan(in))
 	for _, want := range []string{"0.0.0.0/1", "setdnsservers", "7"} {
 		if want == "setdnsservers" {

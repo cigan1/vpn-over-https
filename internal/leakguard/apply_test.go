@@ -28,7 +28,7 @@ func (f *fakeRunner) RunWithStdin(stdin, name string, args ...string) (string, e
 
 func TestEnableLoadsIntoTheAppleAnchorAndTurnsPFOn(t *testing.T) {
 	r := &fakeRunner{}
-	if err := Enable(r, Config{TunnelIface: "utun11", EndpointIP: "104.131.180.113", BlockIPv6: true}); err != nil {
+	if err := Enable(r, Config{TunnelIface: "utun11", EndpointIP: "203.0.113.10", BlockIPv6: true}); err != nil {
 		t.Fatalf("Enable: %v", err)
 	}
 	var loaded, enabled bool
@@ -85,7 +85,7 @@ func TestLoadedCountsRules(t *testing.T) {
 }
 
 func TestLANIsPermittedWhenRequested(t *testing.T) {
-	out, err := Render(Config{TunnelIface: "utun11", EndpointIP: "104.131.180.113", AllowLAN: true})
+	out, err := Render(Config{TunnelIface: "utun11", EndpointIP: "203.0.113.10", AllowLAN: true})
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
@@ -97,7 +97,7 @@ func TestLANIsPermittedWhenRequested(t *testing.T) {
 }
 
 func TestLANRulesAreAbsentByDefault(t *testing.T) {
-	out, _ := Render(Config{TunnelIface: "utun11", EndpointIP: "104.131.180.113"})
+	out, _ := Render(Config{TunnelIface: "utun11", EndpointIP: "203.0.113.10"})
 	if strings.Contains(out, "192.168.0.0/16") {
 		t.Errorf("LAN rules should be opt-in\n%s", out)
 	}
