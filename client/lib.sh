@@ -70,6 +70,9 @@ teardown_now() {
       plan=$("$VPNCTL" teardown --state "$STATE_DIR" --endpoint "$EXPECTED_IP" \
         --config "$CONF")
     fi
+    echo "--- teardown plan ---"
+    printf '%s\n' "$plan"
+    echo "----------------------"
     eval "$plan"
     # The host is restored, so the next run must capture fresh state rather
     # than inheriting this run's values.

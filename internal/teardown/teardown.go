@@ -49,6 +49,23 @@ type Step struct {
 	Why           string
 }
 
+// TunnelResolver is the resolver the tunnel config installs. A snapshot that
+// contains exactly this value is our own leftover from an interrupted run, not
+// a deliberate operator choice, so it must be restored to DHCP rather than
+// preserved.
+const TunnelResolver = "1.1.1.1"
+
+// restoreServers decides what a captured service should go back to.
+func restoreServers(servers []string) []string {
+	if len(servers) == 0 {
+		return []string{"Empty"}
+	}
+	if len(servers) == 1 && servers[0] == TunnelResolver {
+		return []string{"Empty"}
+	}
+	return servers
+}
+
 // Plan returns the teardown steps in execution order.
 //
 // Nothing here depends on detection having succeeded. Routes are removed
@@ -123,12 +140,7 @@ func Plan(in Input) []Step {
 	}
 
 	for _, d := range in.DNS {
-		argv := []string{"/usr/sbin/networksetup", "-setdnsservers", d.Service}
-		if len(d.Servers) == 0 {
-			argv = append(argv, "Empty")
-		} else {
-			argv = append(argv, d.Servers...)
-		}
+		argv := append([]string{"/usr/sbin/networksetup", "-setdnsservers", d.Service}, restoreServers(d.Servers)...)
 		steps = append(steps, Step{
 			Argv:          argv,
 			IgnoreFailure: true,

@@ -833,6 +833,35 @@ requirements:
         red_verified: 2026-12-02
         tags: [wgstat, verification]
 
+
+  - id: REQ-021
+    text: "A resolver equal to the tunnel resolver is recognised as our own leftover and restored to DHCP, so an interrupted run cannot make the next teardown preserve the damage."
+    priority: P0
+    prd_ref: "§8 R-010"
+    scenarios:
+      - id: SC-021-a
+        level: unit
+        title: Our own resolver restores to DHCP
+        given: a snapshot where Wi-Fi lists 1.1.1.1, the tunnel resolver
+        when: the teardown plan is built
+        then: it restores Wi-Fi to Empty
+        oracle: 'plan contains setdnsservers Wi-Fi Empty'
+        status: green
+        test_ref: internal/teardown/teardown_test.go::TestOurOwnResolverIsRestoredToDHCP
+        red_verified: 2026-12-02
+        tags: [teardown, dns]
+      - id: SC-021-b
+        level: unit
+        title: A different resolver is preserved
+        given: a snapshot where Wi-Fi lists 10.0.0.53
+        when: the teardown plan is built
+        then: it restores 10.0.0.53
+        oracle: 'plan contains setdnsservers Wi-Fi 10.0.0.53'
+        status: green
+        test_ref: internal/teardown/teardown_test.go::TestADifferentResolverIsPreserved
+        red_verified: 2026-12-02
+        tags: [teardown, dns]
+
 open_questions:
   - id: OQ-001
     text: The PRD does not state the maximum retry count before the loop reports failed; A-008 gives a schedule but no terminal attempt count. The artifact assumes 8 attempts before reporting failed and continuing at 300 second intervals.

@@ -52,10 +52,10 @@ func TestLoopbackIsRepaired(t *testing.T) {
 
 func TestEveryCapturedDNSServiceIsRestored(t *testing.T) {
 	plan := text(Plan(Input{DNS: []DNSState{
-		{Service: "Wi-Fi", Servers: []string{"1.1.1.1"}},
+		{Service: "Wi-Fi", Servers: []string{"10.0.0.53"}},
 		{Service: "Tailscale"},
 	}}))
-	if !strings.Contains(plan, "setdnsservers Wi-Fi 1.1.1.1") {
+	if !strings.Contains(plan, "setdnsservers Wi-Fi 10.0.0.53") {
 		t.Errorf("explicit resolver not restored\n%s", plan)
 	}
 	if !strings.Contains(plan, "setdnsservers Tailscale Empty") {
@@ -134,5 +134,21 @@ func TestEmptyInputStillProducesRouteRepair(t *testing.T) {
 	plan := text(Plan(Input{}))
 	if !strings.Contains(plan, "0.0.0.0/1") {
 		t.Errorf("an empty input must still repair routes\n%s", plan)
+	}
+}
+
+// An interrupted run leaves our own resolver behind. Preserving it would make
+// the next teardown restore the damage instead of undoing it.
+func TestOurOwnResolverIsRestoredToDHCP(t *testing.T) {
+	plan := text(Plan(Input{DNS: []DNSState{{Service: "Wi-Fi", Servers: []string{"1.1.1.1"}}}}))
+	if !strings.Contains(plan, "setdnsservers Wi-Fi Empty") {
+		t.Errorf("expected Empty, got:\n%s", plan)
+	}
+}
+
+func TestADifferentResolverIsPreserved(t *testing.T) {
+	plan := text(Plan(Input{DNS: []DNSState{{Service: "Wi-Fi", Servers: []string{"10.0.0.53"}}}}))
+	if !strings.Contains(plan, "setdnsservers Wi-Fi 10.0.0.53") {
+		t.Errorf("expected the operator resolver to be kept, got:\n%s", plan)
 	}
 }

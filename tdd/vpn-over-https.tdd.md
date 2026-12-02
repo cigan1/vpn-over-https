@@ -9,11 +9,11 @@
 
 | Level | Scenarios | red | green | blocked | obsolete |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| unit | 52 | 38 | 14 | 0 | 0 |
+| unit | 54 | 38 | 16 | 0 | 0 |
 | integration | 6 | 6 | 0 | 0 | 0 |
 | contract | 5 | 5 | 0 | 0 | 0 |
 | acceptance | 2 | 2 | 0 | 0 | 0 |
-| **total** | **65** | 51 | 14 | 0 | 0 |
+| **total** | **67** | 51 | 16 | 0 | 0 |
 
 ## Non-goals
 
@@ -649,3 +649,23 @@
 - **Then** the result is zero and no error
 - **Oracle:** timestamp == 0 and err == nil
 - **Test:** `internal/wgstat/wgstat_test.go::TestParseHandshakeZeroMeansNever`
+
+### REQ-021 — A resolver equal to the tunnel resolver is recognised as our own leftover and restored to DHCP, so an interrupted run cannot make the next teardown preserve the damage.
+
+**Priority:** P0 · **Type:** functional · **PRD:** §8 R-010
+
+#### SC-021-a — Our own resolver restores to DHCP  `unit` `green`
+
+- **Given** a snapshot where Wi-Fi lists 1.1.1.1, the tunnel resolver
+- **When** the teardown plan is built
+- **Then** it restores Wi-Fi to Empty
+- **Oracle:** plan contains setdnsservers Wi-Fi Empty
+- **Test:** `internal/teardown/teardown_test.go::TestOurOwnResolverIsRestoredToDHCP`
+
+#### SC-021-b — A different resolver is preserved  `unit` `green`
+
+- **Given** a snapshot where Wi-Fi lists 10.0.0.53
+- **When** the teardown plan is built
+- **Then** it restores 10.0.0.53
+- **Oracle:** plan contains setdnsservers Wi-Fi 10.0.0.53
+- **Test:** `internal/teardown/teardown_test.go::TestADifferentResolverIsPreserved`
