@@ -151,7 +151,21 @@ kill switch will close that gap; until it exists, do not rely on this for IPv6 p
 | IPv6 leak | Blocked by pf rule and by disabling IPv6 per service while up |
 | pf leak guard loaded by default | Not yet — ruleset is generated and tested, loading is opt-in |
 | DNS and IPv6 restored exactly, verified by read-back | Working, verified on a real Mac |
+| macOS menu bar widget | Working — lives only while the tunnel is up |
 | Community files, CI, Scorecard | `LICENSE`, `MAINTAINERS.md` |
+
+## Menu bar widget
+
+A SwiftUI menu bar app showing tunnel state, uptime, throughput, egress
+verification and leak-guard status, in the same card layout as the quota widget.
+
+```sh
+./scripts/install-widget.sh
+```
+
+No root and no daemon: the app runs a bundled `vpnctl status`, which reads
+`netstat -ib` and `ifconfig`, both readable by any user. `vpn-up.sh` opens it
+and `vpn-down.sh` quits it, so the widget exists only while the tunnel does.
 
 ## Documentation
 

@@ -95,4 +95,7 @@ if [ "$EGRESS" != "$EXPECTED_IP" ]; then
 fi
 echo "egress: $EGRESS"
 echo "OK - IPv4 leaves through $EXPECTED_IP"
+# The widget exists for the tunnel: show it only once the tunnel is proven up.
+[ -d "$HOME/Applications/VPNWidget.app" ] && open "$HOME/Applications/VPNWidget.app" 2>/dev/null || true
+
 echo "off: sudo $(dirname "$0")/vpn-down.sh"

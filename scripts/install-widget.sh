@@ -1,27 +1,26 @@
 #!/bin/sh
 # Build and install the VPN menu bar widget.
 #
-# Runs as your normal user and escalates only for the two root-owned pieces:
-# the vpnctl binary the daemon executes, and the LaunchDaemon itself. A
-# user-writable binary must never be executed as root.
+# No root is required. The probe reads `netstat -ib` and `ifconfig`, which any
+# user can read, so there is no daemon and nothing to run as root.
 set -eu
 
-REPO=$(cd "$(dirname "$0")/../.." && pwd)
+REPO=$(cd "$(dirname "$0")/.." && pwd)
 PKG="$REPO/macos/VPNWidget"
-SUPPORT="$HOME/Library/Application Support/VPNWidget"
 APP="$HOME/Applications/VPNWidget.app"
-LABEL=com.vpnoverhttps.widget
-PLIST=/Library/LaunchDaemons/$LABEL.plist
-BIN=/usr/local/bin/vpnctl
+SUPPORT="$HOME/Library/Application Support/VPNWidget"
 
 echo "== build =="
+(cd "$REPO" && go build -o "$REPO/client/bin/vpnctl" ./cmd/vpnctl)
 (cd "$PKG" && swift build -c release)
 BUILT="$PKG/.build/release/VPNWidgetApp"
 [ -x "$BUILT" ] || { echo "build produced no binary" >&2; exit 1; }
 
-echo "== app bundle =="
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+echo "== bundle =="
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$SUPPORT"
 cp "$BUILT" "$APP/Contents/MacOS/VPNWidgetApp"
+cp "$REPO/client/bin/vpnctl" "$APP/Contents/Resources/vpnctl"
+chmod 0755 "$APP/Contents/Resources/vpnctl"
 cat > "$APP/Contents/Info.plist" <<'PLIST_EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -42,43 +41,11 @@ cat > "$APP/Contents/Info.plist" <<'PLIST_EOF'
 PLIST_EOF
 codesign --force --sign - "$APP" >/dev/null 2>&1 || true
 
-echo "== snapshot dir =="
-mkdir -p "$SUPPORT"
-
-echo "== producer daemon (needs sudo) =="
-sudo install -m 0755 "$REPO/client/bin/vpnctl" "$BIN"
-sudo tee "$PLIST" >/dev/null <<PLIST_EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>Label</key><string>$LABEL</string>
-    <key>ProgramArguments</key>
-    <array>
-        <string>$BIN</string>
-        <string>status</string>
-        <string>--out</string>
-        <string>$SUPPORT/vpn.json</string>
-        <string>--state</string>
-        <string>$SUPPORT</string>
-        <string>--expected-egress</string>
-        <string>104.131.180.113</string>
-    </array>
-    <key>StartInterval</key><integer>5</integer>
-    <key>RunAtLoad</key><true/>
-    <key>StandardErrorPath</key><string>$SUPPORT/producer.err</string>
-</dict>
-</plist>
-PLIST_EOF
-sudo chown root:wheel "$PLIST"
-sudo launchctl bootout system "$PLIST" 2>/dev/null || true
-sudo launchctl bootstrap system "$PLIST"
-
-echo "== launch app =="
+# Any earlier version left running would keep the old binary in memory.
 killall VPNWidgetApp 2>/dev/null || true
 sleep 1
-open "$APP" || true
-sleep 2
+
 echo
-echo "snapshot: $SUPPORT/vpn.json"
-[ -f "$SUPPORT/vpn.json" ] && "$BIN" version >/dev/null && echo "producer: running" || echo "producer: no snapshot yet"
+echo "installed: $APP"
+echo "start:  sh $REPO/client/vpn-up.sh   (the widget appears with the tunnel)"
+echo "stop:   sh $REPO/client/vpn-down.sh  (the widget exits with it)"

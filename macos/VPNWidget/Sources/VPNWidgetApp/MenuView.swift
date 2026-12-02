@@ -112,7 +112,7 @@ struct MenuView: View {
     }
 
     private var tunnelDetail: String {
-        guard let status else { return "run: sudo brew services start vpnwidget" }
+        guard let status else { return "producer not running — run scripts/install-widget.sh" }
         var parts: [String] = []
         if status.uptimeSeconds > 0 { parts.append("up \(Format.duration(status.uptimeSeconds))") }
         if status.handshakeAgeSeconds > 0 { parts.append("handshake \(Format.ago(status.handshakeAgeSeconds))") }

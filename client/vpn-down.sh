@@ -40,4 +40,8 @@ if [ -f "$STATE_DIR/services.txt" ]; then
   done < "$STATE_DIR/services.txt"
 fi
 [ -f "$STATE_DIR/dns.json" ] && rm -f "$STATE_DIR/dns.json"
+# Take the widget down with the tunnel.
+osascript -e 'tell application id "com.vpnoverhttps.widget.app" to quit' 2>/dev/null \
+  || killall VPNWidgetApp 2>/dev/null || true
+
 echo "torn down"

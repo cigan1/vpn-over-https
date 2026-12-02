@@ -91,9 +91,12 @@ func (c *Collector) readWireGuard(ctx context.Context) (string, uint64, uint64, 
 		rx, tx := sumTransfer(string(xfer))
 		return iface, rx, tx, handshake, nil
 	}
-	// Fallback for an unprivileged read: find the utun carrying our address.
+	// Fallback for an unprivileged read: find the utun carrying our address and
+	// read its byte counters from the kernel interface table. This is the normal
+	// path for a user-level producer; `wg show` needs root and often fails.
 	if iface := c.interfaceByAddress(ctx); iface != "" {
-		return iface, 0, 0, time.Time{}, nil
+		rx, tx := c.netstatBytes(ctx, iface)
+		return iface, rx, tx, time.Time{}, nil
 	}
 	return "", 0, 0, time.Time{}, nil
 }
@@ -239,9 +242,10 @@ func (c *Collector) readProtection(ctx context.Context, iface string) Protection
 		p.KillSwitch = strings.TrimSpace(string(out)) != ""
 	}
 
-	// IPv6 block: up.sh records the services it switched off.
-	if b, err := os.ReadFile(filepath.Join(c.StateDir, "ipv6.tsv")); err == nil {
-		p.IPv6Blocked = strings.TrimSpace(string(b)) != ""
+	// IPv6 block: read the live setting rather than inferring it from a state
+	// file, which teardown removes and which therefore lied about the guard.
+	if out, err := exec.CommandContext(ctx, "networksetup", "-getinfo", "Wi-Fi").Output(); err == nil {
+		p.IPv6Blocked = strings.Contains(string(out), "IPv6: Off")
 	}
 
 	// DNS override: the tunnel resolver is currently installed.
@@ -270,4 +274,34 @@ func (c *Collector) ping(ctx context.Context, host string) int64 {
 		return 0
 	}
 	return int64(ms)
+}
+
+// ParseNetstatBytes extracts received and sent byte counts for one interface
+// from `netstat -ib` output. Two rows are printed per interface; the one
+// carrying an address has the full column set.
+func ParseNetstatBytes(out, iface string) (uint64, uint64) {
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 10 || f[0] != iface {
+			continue
+		}
+		if !strings.Contains(f[3], ".") {
+			continue
+		}
+		rx, err1 := strconv.ParseUint(f[6], 10, 64)
+		tx, err2 := strconv.ParseUint(f[9], 10, 64)
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		return rx, tx
+	}
+	return 0, 0
+}
+
+func (c *Collector) netstatBytes(ctx context.Context, iface string) (uint64, uint64) {
+	out, err := exec.CommandContext(ctx, "netstat", "-ib").Output()
+	if err != nil {
+		return 0, 0
+	}
+	return ParseNetstatBytes(string(out), iface)
 }

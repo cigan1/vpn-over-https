@@ -189,3 +189,23 @@ func TestStaleHandshakeStillConnectedWhenEgressMatches(t *testing.T) {
 		t.Errorf("state = %q, want connected", s.State)
 	}
 }
+
+// Real `netstat -ib` shape: two rows per interface, only the addressed one has
+// the full column set.
+func TestParseNetstatBytesReadsTheAddressedRow(t *testing.T) {
+	out := "Name       Mtu   Network       Address            Ipkts Ierrs     Ibytes    Opkts Oerrs     Obytes  Coll\n" +
+		"utun11     1280  <Link#36>                       232614     0  203099000   117318     0   99959838     0\n" +
+		"utun11     1280  10.66.0.2/32  10.66.0.2         232614     -  203099000   117318     -   99959838     -\n"
+	rx, tx := ParseNetstatBytes(out, "utun11")
+	if rx != 203099000 || tx != 99959838 {
+		t.Errorf("got rx=%d tx=%d, want 203099000/99959838", rx, tx)
+	}
+}
+
+func TestParseNetstatBytesIgnoresOtherInterfaces(t *testing.T) {
+	out := "en0  1500  192.168.1.5  192.168.1.5  10 0 100 10 0 200 0\n"
+	rx, tx := ParseNetstatBytes(out, "utun11")
+	if rx != 0 || tx != 0 {
+		t.Errorf("got %d/%d for a missing interface", rx, tx)
+	}
+}
