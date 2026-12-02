@@ -47,7 +47,7 @@ Mac ──┬── WireGuard (utun, 10.66.0.2) ──┐
                      WireGuard wg0 10.66.0.0/24 on loopback → NAT → eth0
 ```
 
-Three design notes that are not obvious and cost real debugging time:
+Four design notes that are not obvious and cost real debugging time:
 
 - **DNS is switched after the handshake, never during it.** `wg-quick` sets the
   resolver during `up`, before the tunnel can carry a packet. Every lookup in
@@ -56,6 +56,17 @@ Three design notes that are not obvious and cost real debugging time:
   healthy. The profile therefore sets no `DNS`, and the client points the
   resolver at the tunnel only once traffic is proven, then flushes the cache.
 
+- **The transport must be built before WireGuard needs it.** `wstunnel` opens
+  its TLS connection lazily, on the first datagram, and the first attempt on a
+  restricted network times out for ten seconds before retrying. Whoever
+  connects first pays that: measured at 14.5s and 18.9s for the first two
+  connections to a new host, then 0.35s. The client runs with
+  `--connection-min-idle` and waits for the pool during bring-up, which moved
+  the first connection to 0.11s.
+- **DNS must not depend on the tunnel to bootstrap.** Resolver addresses are
+  pinned to the physical gateway for the tunnel's lifetime, and the resolver is
+  switched only after the handshake. Without that, lookups fail during bring-up,
+  macOS caches the failure, and clients hang long after the tunnel is healthy.
 - The Caddy matcher must be **path only**. Adding `header Connection *Upgrade*` conditions
   silently returns 404 to `wstunnel`'s upgrade.
 - `wg-quick` sets DNS on every network service and does not restore it on `wg-quick down`;
