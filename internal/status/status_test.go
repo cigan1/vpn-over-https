@@ -13,7 +13,7 @@ import (
 var now = time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
 
 func TestNoInterfaceIsDown(t *testing.T) {
-	s := Derive(Inputs{Now: now, EgressExpected: "104.131.180.113"})
+	s := Derive(Inputs{Now: now, EgressExpected: "203.0.113.10"})
 	if s.State != Down {
 		t.Errorf("state = %q, want down", s.State)
 	}
@@ -114,8 +114,8 @@ func TestEgressMatchIsReportedOK(t *testing.T) {
 		Now:            now,
 		Interface:      "utun11",
 		Handshake:      now,
-		EgressIP:       "104.131.180.113",
-		EgressExpected: "104.131.180.113",
+		EgressIP:       "203.0.113.10",
+		EgressExpected: "203.0.113.10",
 	})
 	if !s.EgressOK {
 		t.Error("egress should match")
@@ -130,7 +130,7 @@ func TestEgressMismatchIsNotOK(t *testing.T) {
 		Interface:      "utun11",
 		Handshake:      now,
 		EgressIP:       "98.115.135.188",
-		EgressExpected: "104.131.180.113",
+		EgressExpected: "203.0.113.10",
 	})
 	if s.EgressOK {
 		t.Error("egress must not match")
@@ -138,7 +138,7 @@ func TestEgressMismatchIsNotOK(t *testing.T) {
 }
 
 func TestEmptyEgressIsNotOK(t *testing.T) {
-	s := Derive(Inputs{Now: now, EgressExpected: "104.131.180.113"})
+	s := Derive(Inputs{Now: now, EgressExpected: "203.0.113.10"})
 	if s.EgressOK {
 		t.Error("unknown egress must not be reported as OK")
 	}
@@ -171,8 +171,8 @@ func TestSnapshotIsWrittenAtomicallyAndIsReadable(t *testing.T) {
 func TestMatchingEgressOutranksAMissingInterface(t *testing.T) {
 	s := Derive(Inputs{
 		Now:            now,
-		EgressIP:       "104.131.180.113",
-		EgressExpected: "104.131.180.113",
+		EgressIP:       "203.0.113.10",
+		EgressExpected: "203.0.113.10",
 	})
 	if s.State != Connected {
 		t.Errorf("state = %q, want connected when egress matches", s.State)
@@ -184,8 +184,8 @@ func TestStaleHandshakeStillConnectedWhenEgressMatches(t *testing.T) {
 		Now:            now,
 		Interface:      "utun11",
 		Handshake:      now.Add(-time.Hour),
-		EgressIP:       "104.131.180.113",
-		EgressExpected: "104.131.180.113",
+		EgressIP:       "203.0.113.10",
+		EgressExpected: "203.0.113.10",
 	})
 	if s.State != Connected {
 		t.Errorf("state = %q, want connected", s.State)

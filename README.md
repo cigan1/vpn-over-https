@@ -94,6 +94,12 @@ curl -s -o /dev/null -w '%{http_code}\n' https://vpn.example.com/zzz    # 404
 
 ```sh
 brew install wstunnel wireguard-tools wireguard-go
+
+# The repository carries no deployment identity; the client reads it here.
+mkdir -p ~/.vpn-over-https
+cp config.example ~/.vpn-over-https/config
+$EDITOR ~/.vpn-over-https/config   # ENDPOINT_DOMAIN and EXPECTED_IP
+chmod 600 ~/.vpn-over-https/config
 ```
 
 Create the peer on the server, then write a profile whose `Endpoint` is `127.0.0.1:51820`

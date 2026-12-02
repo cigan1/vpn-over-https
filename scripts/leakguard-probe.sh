@@ -10,7 +10,8 @@ VPNCTL="$USER_HOME/.vpn-over-https/bin/vpnctl"
 [ -x "$VPNCTL" ] || VPNCTL=/usr/local/bin/vpnctl
 STATE="$USER_HOME/.vpn-over-https/state"
 [ -d "$STATE" ] || STATE="$USER_HOME/Library/Application Support/VPNWidget"
-ENDPOINT=104.131.180.113
+ENDPOINT=$(sed -n "s/^EXPECTED_IP=//p" "$USER_HOME/.vpn-over-https/config" 2>/dev/null | head -1)
+[ -n "$ENDPOINT" ] || { echo "set EXPECTED_IP in ~/.vpn-over-https/config"; exit 1; }
 
 flush() { "$VPNCTL" leakguard disable --state "$STATE" >/dev/null 2>&1 || true; }
 trap flush EXIT INT TERM

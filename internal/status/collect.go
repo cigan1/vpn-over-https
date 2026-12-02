@@ -31,7 +31,14 @@ type Collector struct {
 // Collect returns the current snapshot.
 func (c *Collector) Collect(ctx context.Context) Snapshot {
 	now := time.Now()
-	in := Inputs{Now: now, EgressExpected: c.ExpectedEgress}
+	cfg := LoadConfig(c.StateDir)
+	if c.Endpoint == "" {
+		c.Endpoint = cfg.Endpoint
+	}
+	if c.ExpectedEgress == "" {
+		c.ExpectedEgress = cfg.ExpectedEgress
+	}
+	in := Inputs{Now: now, Endpoint: c.Endpoint, EgressExpected: c.ExpectedEgress}
 
 	iface, rx, tx, handshake, err := c.readWireGuard(ctx)
 	in.Interface, in.RxBytes, in.TxBytes, in.Handshake = iface, rx, tx, handshake

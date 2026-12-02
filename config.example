@@ -1,0 +1,14 @@
+# Deployment identity for the macOS client.
+#
+# The repository carries no domain or address; the client reads them from
+# ~/.vpn-over-https/config. Copy this file there and fill it in.
+#
+#   cp config.example ~/.vpn-over-https/config
+#   chmod 600 ~/.vpn-over-https/config
+
+# The hostname that serves the tunnel, with a certificate for it.
+ENDPOINT_DOMAIN=vpn.example.com
+
+# The public IPv4 address that traffic must leave through. `vpnctl status`
+# treats any other address as a leak and the widget shows MISMATCH.
+EXPECTED_IP=203.0.113.10

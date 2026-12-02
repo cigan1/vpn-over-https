@@ -67,6 +67,7 @@ type Snapshot struct {
 type Inputs struct {
 	Now time.Time
 
+	Endpoint  string
 	Interface string
 	Handshake time.Time // zero means never
 	RxBytes   uint64
@@ -98,7 +99,7 @@ func Derive(in Inputs) Snapshot {
 	s := Snapshot{
 		Schema:            "vpn-status/v1",
 		GeneratedAt:       in.Now.UTC().Format(time.RFC3339),
-		Endpoint:          "vpn.emcognito.com",
+		Endpoint:          in.Endpoint,
 		Interface:         in.Interface,
 		RxBytes:           in.RxBytes,
 		TxBytes:           in.TxBytes,
@@ -177,4 +178,43 @@ func WriteAtomically(path string, s Snapshot) error {
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+// Config is what the client knows about its own deployment. It lives beside the
+// snapshot so the widget, the CLI and the scripts all read one source instead
+// of hardcoding somebody's domain into the binary.
+type Config struct {
+	Endpoint       string `json:"endpoint"`
+	ExpectedEgress string `json:"expected_egress"`
+}
+
+// ConfigPath is the deployment config inside a state directory.
+func ConfigPath(stateDir string) string { return filepath.Join(stateDir, "config.json") }
+
+// LoadConfig reads the deployment config. A missing file is not an error: the
+// caller falls back to flags, and then to unknown.
+func LoadConfig(stateDir string) Config {
+	var c Config
+	b, err := os.ReadFile(ConfigPath(stateDir))
+	if err != nil {
+		return c
+	}
+	_ = json.Unmarshal(b, &c)
+	return c
+}
+
+// SaveConfig writes the deployment config atomically.
+func SaveConfig(stateDir string, c Config) error {
+	b, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(stateDir, 0o755); err != nil {
+		return err
+	}
+	tmp := ConfigPath(stateDir) + ".tmp"
+	if err := os.WriteFile(tmp, append(b, '\n'), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, ConfigPath(stateDir))
 }

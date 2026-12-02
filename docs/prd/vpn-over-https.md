@@ -42,7 +42,7 @@ The filtering reality was established directly, not assumed: the appliance re-si
 **Goals**
 
 1. A Mac on a TLS-inspecting network reaches the internet through `mx1` over TLS on port 443, using only the corporate proxy's CONNECT where one exists.
-2. `vpn.emcognito.com` is a normal-looking HTTPS host: valid certificate, a real page at `/`, and a tunnel upgrade path that returns the same page to an unauthorised probe.
+2. `vpn.example.com` is a normal-looking HTTPS host: valid certificate, a real page at `/`, and a tunnel upgrade path that returns the same page to an unauthorised probe.
 3. The operator can add a device, revoke a device, and confirm the tunnel works, using one CLI on the server and one on the Mac.
 4. The repository is publishable as open source under Apache-2.0 with passing PR checks on the day it goes public.
 5. Installing or removing the gateway leaves the existing mail stack byte-identical, verified by a pre/post snapshot rather than by inspection.
@@ -69,12 +69,12 @@ The filtering reality was established directly, not assumed: the appliance re-si
   - [ ] Error: given a device name that already exists, then the command exits 4 with `peer macbook already exists; use --rotate to replace its key`.
 
 - **[P0]** As the operator, I want the Mac's traffic to leave through `mx1` when I am on an unrestricted network.
-  - [ ] Given the tunnel is down and a direct path exists, when I toggle the tunnel on, then `vpnctl doctor` reports `connect.state == connected` within 15 seconds and the observed egress IP equals `104.131.180.113`.
+  - [ ] Given the tunnel is down and a direct path exists, when I toggle the tunnel on, then `vpnctl doctor` reports `connect.state == connected` within 15 seconds and the observed egress IP equals `203.0.113.10`.
   - [ ] Given the tunnel is connected, when I run `vpnctl doctor --check egress`, then it fetches an IP echo service through the tunnel and reports the same address the server sees.
 
 - **[P0]** As the operator, I want it to work through the corporate proxy.
-  - [ ] Given a Mac whose system settings expose an HTTPS proxy on port 8080 that requires authentication, when I run `vpnctl connect`, then the client issues an HTTP CONNECT to `vpn.emcognito.com:443` through that proxy, completes the WebSocket upgrade, and reaches `connected`.
-  - [ ] Given a PAC file is configured instead of a fixed proxy, when I run `vpnctl connect --auto`, then it evaluates the PAC's `FindProxyForURL` for `https://vpn.emcognito.com` using the Mac's JavaScript runtime and uses the returned proxy.
+  - [ ] Given a Mac whose system settings expose an HTTPS proxy on port 8080 that requires authentication, when I run `vpnctl connect`, then the client issues an HTTP CONNECT to `vpn.example.com:443` through that proxy, completes the WebSocket upgrade, and reaches `connected`.
+  - [ ] Given a PAC file is configured instead of a fixed proxy, when I run `vpnctl connect --auto`, then it evaluates the PAC's `FindProxyForURL` for `https://vpn.example.com` using the Mac's JavaScript runtime and uses the returned proxy.
   - [ ] Error: given the proxy rejects the CONNECT with 407 and no credential is supplied, then `vpnctl connect` exits 5 with `proxy requires authentication; rerun with --proxy-user` and does not fall back to a direct connection.
 
 - **[P0]** As the operator, I want to know when TLS is being inspected rather than guessing.
@@ -119,7 +119,7 @@ Three surfaces, all thin:
 - **`vpnctl` on the server.** Verbs: `install`, `uninstall`, `preflight`, `preflight --verify`, `peer add`, `peer revoke`, `peer list`, `cert status`, `status`, `doctor`. Runs as root for anything that writes `/etc` or reloads a unit. Output is one line per action, exit codes are stable and documented.
 - **`vpnctl` on the Mac.** Verbs: `client install`, `connect`, `disconnect`, `status`, `doctor`, `leakguard on|off`, `logs`. Reads proxy settings by itself. `connect` with no arguments uses auto-detection.
 - **Menu bar.** The existing open-source WireGuard for macOS app is the toggle; the installer stages the profile and the operator activates it once. The `wstunnel` client runs as a LaunchDaemon so there is only one control to operate.
-- **The website.** `https://vpn.emcognito.com/` returns a plain static page with a title, one paragraph and a 200 status. Any other path returns 404. An unauthorised WebSocket upgrade on the tunnel path returns the same 404 and never a wstunnel error.
+- **The website.** `https://vpn.example.com/` returns a plain static page with a title, one paragraph and a 200 status. Any other path returns 404. An unauthorised WebSocket upgrade on the tunnel path returns the same 404 and never a wstunnel error.
 - **Empty, loading, error states.** `status` with no tunnel reports `state: down`. `connect` prints a single progress line per layer and replaces it in place; it never prints a spinner. `doctor` always prints all seven checks, including the ones it skipped.
 
 - **Accessibility bar:** CLI output is plain ASCII with no colour required to read it; `--no-colour` is honoured and respected when `NO_COLOR` is set.
@@ -130,9 +130,9 @@ Three surfaces, all thin:
 
 **Out of scope:** mobile clients, Windows and Linux desktop clients, web UI, multi-tenancy, site-to-site, split tunnelling, a custom tunnel protocol, and moving the mail stack.
 
-**Dependencies:** `mx1` as the host; `emcognito.com` on DNSCove for the `vpn` record; Caddy (Apache-2.0), `wstunnel` (BSD-3-Clause), WireGuard tools (GPL-2.0, executed not linked), the WireGuard macOS app, and a corporate proxy the operator is authorised to use.
+**Dependencies:** `mx1` as the host; `example.com` on DNSCove for the `vpn` record; Caddy (Apache-2.0), `wstunnel` (BSD-3-Clause), WireGuard tools (GPL-2.0, executed not linked), the WireGuard macOS app, and a corporate proxy the operator is authorised to use.
 
-**Constraints:** Tailscale is blocked on the target network and cannot be a management path; the tunnel is the only remote route to mx1. Ubuntu 24.04 systemd, no containers. Apache-2.0 for this repository. The endpoint hostname is `vpn.emcognito.com`. The tunnel must survive a TLS-inspecting appliance, which rules out REALITY, NaiveProxy certificate pinning and client-certificate authentication on inspected networks.
+**Constraints:** Tailscale is blocked on the target network and cannot be a management path; the tunnel is the only remote route to mx1. Ubuntu 24.04 systemd, no containers. Apache-2.0 for this repository. The endpoint hostname is `vpn.example.com`. The tunnel must survive a TLS-inspecting appliance, which rules out REALITY, NaiveProxy certificate pinning and client-certificate authentication on inspected networks.
 
 ## 8. Risks and open questions
 
@@ -163,7 +163,7 @@ Three surfaces, all thin:
 ## 10. Rollout and rollback
 
 - **Strategy:** Single host, single user, no flag. Install on `mx1`, connect from the Mac, and run the seven-check doctor from the corporate network before declaring it done.
-- **Rollback trigger:** Any `preflight --verify` result showing a changed postfix unit or a new non-VPN listener reverts immediately. So does any connect attempt that reports an egress IP other than `104.131.180.113`, or any observed leak with the kill switch armed.
+- **Rollback trigger:** Any `preflight --verify` result showing a changed postfix unit or a new non-VPN listener reverts immediately. So does any connect attempt that reports an egress IP other than `203.0.113.10`, or any observed leak with the kill switch armed.
 - **Rollback mechanism:** `vpnctl uninstall` stops and removes the VPN units, closes 80 and 443, and leaves postfix untouched. The DNS record is removed separately through DNSCove. The rollback is tested once on a scratch host before the first real install.
 - **Migration or backfill:** None. There is no existing state to migrate.
 
@@ -182,7 +182,7 @@ Three surfaces, all thin:
 - **Retention:** journald keeps service logs for 7 days, configured explicitly rather than by default. Revoked peers are removed from configuration and their public key is recorded as revoked in `peers.json`.
 - **Personal data:** none beyond the operator's device names. No analytics, no telemetry, no phone-home.
 - **Migration:** none.
-- **Integrations:** DNSCove for the `vpn.emcognito.com` A record, authenticated with a scoped API key read from the environment; Let's Encrypt through Caddy's ACME client over HTTP-01 on port 80; the corporate proxy over HTTP CONNECT with optional basic credentials; an IP echo endpoint used only by `doctor`. Tests replace DNSCove with a fake API server, ACME with Caddy's internal issuer, the proxy with a local CONNECT stub, and the echo endpoint with a local HTTP server.
+- **Integrations:** DNSCove for the `vpn.example.com` A record, authenticated with a scoped API key read from the environment; Let's Encrypt through Caddy's ACME client over HTTP-01 on port 80; the corporate proxy over HTTP CONNECT with optional basic credentials; an IP echo endpoint used only by `doctor`. Tests replace DNSCove with a fake API server, ACME with Caddy's internal issuer, the proxy with a local CONNECT stub, and the echo endpoint with a local HTTP server.
 
 ## 13. Non-functional requirements
 
@@ -220,7 +220,7 @@ Three surfaces, all thin:
 | DL-003 | non_goals | Which of these should v1 explicitly NOT do? | A. No iOS or Android apps B. No web UI or user management C. No site-to-site or LAN access D. No split tunnelling E. No Windows or Linux desktop clients | A, B, C, D, E | §4, §7 |
 | DL-004 | constraints | This repo ships as open source. Which licence? | A. Apache-2.0 B. MIT C. AGPL-3.0 D. BSD-3-Clause | A | §7, §11 |
 | DL-005 | purpose | What is actually filtering you? | A. State-level ISP filtering B. Corporate TLS-inspecting appliance C. Both D. Nothing yet, build defensively | B | §1, §13 |
-| DL-006 | constraints | How much should your own domain be exposed on the wire? | A. vpn.emcognito.com with a real site behind it B. A separate unlinked domain C. No domain on the wire at all D. Both borrowed identity plus own domain | A | §6, §7, §12 |
+| DL-006 | constraints | How much should your own domain be exposed on the wire? | A. vpn.example.com with a real site behind it B. A separate unlinked domain C. No domain on the wire at all D. Both borrowed identity plus own domain | A | §6, §7, §12 |
 | DL-007 | interface | How do you want to turn it on and off on the Mac? | A. CLI install, menu-bar app to run B. CLI only, daemon plus kill switch C. WireGuard app profile import | A | §6 |
 | DL-008 | integrations | How does the Mac reach the internet at the filtered location? | A. Explicit proxy with authentication B. PAC file, resolved by the OS C. Transparent interception D. Unknown, must auto-detect | D | §5, §12 |
 | DL-009 | errors | What should happen to the Mac's traffic when the tunnel is down? | A. Kill switch, proxy and DNS exempt B. Hard kill switch, no exemptions C. Fail open, no kill switch | A | §5, §13 |

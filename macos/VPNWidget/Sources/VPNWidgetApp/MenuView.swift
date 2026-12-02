@@ -66,7 +66,7 @@ struct MenuView: View {
                 Text("VPN OVER HTTPS")
                     .font(.system(size: 15, weight: .bold))
                     .foregroundStyle(Palette.text)
-                Text(status?.endpoint ?? "vpn.emcognito.com")
+                Text(status?.endpoint.isEmpty == false ? status!.endpoint : "endpoint not configured")
                     .font(.system(size: 11))
                     .foregroundStyle(Palette.dim)
             }

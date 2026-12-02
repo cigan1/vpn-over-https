@@ -7,7 +7,8 @@
 # Requires: root, Ubuntu 22.04/24.04, a DNS A record already pointing at this host.
 set -Eeuo pipefail
 
-DOMAIN="${DOMAIN:-vpn.emcognito.com}"
+DOMAIN="${DOMAIN:-}"
+[ -n "$DOMAIN" ] || { echo "set DOMAIN, e.g. DOMAIN=vpn.example.com $0" >&2; exit 2; }
 WG_PORT="${WG_PORT:-51820}"
 WS_PORT="${WS_PORT:-8081}"
 WG_SUBNET="${WG_SUBNET:-10.66.0.0}"
@@ -124,7 +125,7 @@ EOF
 log "writing caddy config and site"
 cat > /etc/caddy/Caddyfile <<EOF
 {
-	email admin@emcognito.com
+	email ${ACME_EMAIL:-admin@example.com}
 	admin off
 }
 

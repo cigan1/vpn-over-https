@@ -272,7 +272,8 @@ func cmdStatus(args []string) error {
 	fs := flag.NewFlagSet("status", flag.ContinueOnError)
 	out := fs.String("out", "", "write the snapshot here instead of stdout")
 	stateDir := fs.String("state", "", "directory for samples and marks")
-	expected := fs.String("expected-egress", "104.131.180.113", "the address traffic should leave through")
+	expected := fs.String("expected-egress", "", "the address traffic should leave through (default: from config.json)")
+	endpoint := fs.String("endpoint", "", "endpoint hostname (default: from config.json)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -283,7 +284,7 @@ func cmdStatus(args []string) error {
 		}
 		*stateDir = filepath.Join(home, "Library", "Application Support", "VPNWidget")
 	}
-	c := &status.Collector{StateDir: *stateDir, ExpectedEgress: *expected}
+	c := &status.Collector{StateDir: *stateDir, ExpectedEgress: *expected, Endpoint: *endpoint}
 	snap := c.Collect(context.Background())
 	if *out == "" {
 		enc := json.NewEncoder(os.Stdout)

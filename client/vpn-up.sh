@@ -12,7 +12,12 @@ set -u
 . "$(dirname "$0")/lib.sh"
 need_root
 
+[ -n "${ENDPOINT_DOMAIN:-}" ] && [ -n "${EXPECTED_IP:-}" ] || die \
+  "set ENDPOINT_DOMAIN and EXPECTED_IP in $CONFIG_FILE (copy config.example)"
+
 mkdir -p "$STATE_DIR"
+# Publish the deployment identity for the widget, which runs unprivileged.
+"$VPNCTL" status --state "$STATE_DIR" >/dev/null 2>&1 || true
 
 if IFACE=$(vpn_iface); then
   die "a tunnel is already up on $IFACE; run vpn-down.sh first"
@@ -67,7 +72,7 @@ fi
 "$WSTUNNEL" client --tls-verify-certificate \
   -P "$(cat "$VPN_DIR/secret")" \
   -L 'udp://51820:127.0.0.1:51820?timeout_sec=0' \
-  wss://vpn.emcognito.com:443 > "$STATE_DIR/wstunnel.log" 2>&1 &
+  wss://$ENDPOINT_DOMAIN:443 > "$STATE_DIR/wstunnel.log" 2>&1 &
 echo $! > "$PIDFILE"
 sleep 3
 kill -0 "$(cat "$PIDFILE")" 2>/dev/null || {

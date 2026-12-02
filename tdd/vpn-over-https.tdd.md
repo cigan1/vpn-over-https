@@ -11,9 +11,9 @@
 | --- | ---: | ---: | ---: | ---: | ---: |
 | unit | 56 | 38 | 18 | 0 | 0 |
 | integration | 6 | 6 | 0 | 0 | 0 |
-| contract | 5 | 5 | 0 | 0 | 0 |
+| contract | 5 | 0 | 5 | 0 | 0 |
 | acceptance | 2 | 2 | 0 | 0 | 0 |
-| **total** | **69** | 51 | 18 | 0 | 0 |
+| **total** | **69** | 46 | 23 | 0 | 0 |
 
 ## Non-goals
 
@@ -135,10 +135,10 @@
 
 #### SC-004-a — Client config uses the wss endpoint and loopback UDP forward  `unit` `red`
 
-- **Given** a profile with endpoint vpn.emcognito.com and secret path s3cr3t
+- **Given** a profile with endpoint vpn.example.com and secret path s3cr3t
 - **When** the client config is rendered
 - **Then** it targets wss on port 443 with that path and forwards udp to 127.0.0.1:51820
-- **Oracle:** config contains "wss://vpn.emcognito.com:443" and "s3cr3t" and "udp://51820:127.0.0.1:51820"
+- **Oracle:** config contains "wss://vpn.example.com:443" and "s3cr3t" and "udp://51820:127.0.0.1:51820"
 - **Test:** `internal/vpn_over_https.tdd.go::SC-004-a`
 
 #### SC-004-b — LaunchDaemon plist is valid and points at the binary  `unit` `red`
@@ -155,7 +155,7 @@
 
 #### SC-005-a — Egress check passes when observed equals expected  `unit` `red`
 
-- **Given** an echo response carrying 104.131.180.113 and an expected value of the same
+- **Given** an echo response carrying 203.0.113.10 and an expected value of the same
 - **When** the egress check runs
 - **Then** it reports pass
 - **Oracle:** check.State == "pass"
@@ -164,10 +164,10 @@
 
 #### SC-005-b — Egress check fails and names both addresses when they differ  `unit` `red`
 
-- **Given** an echo response carrying 203.0.113.9 and an expected value of 104.131.180.113
+- **Given** an echo response carrying 203.0.113.9 and an expected value of 203.0.113.10
 - **When** the egress check runs
 - **Then** it reports fail and the message contains both addresses
-- **Oracle:** check.State == "fail" and message contains "203.0.113.9" and "104.131.180.113"
+- **Oracle:** check.State == "fail" and message contains "203.0.113.9" and "203.0.113.10"
 - **Test doubles:** local HTTP server
 - **Test:** `internal/vpn_over_https.tdd.go::SC-005-b`
 
@@ -196,8 +196,8 @@
 
 - **Given** a local CONNECT proxy requiring basic credentials
 - **When** the client connects through it with credentials supplied
-- **Then** the proxy records a CONNECT to vpn.emcognito.com:443 and the client reaches connected
-- **Oracle:** proxy.Requests == ["CONNECT vpn.emcognito.com:443"] and client.State == "connected"
+- **Then** the proxy records a CONNECT to vpn.example.com:443 and the client reaches connected
+- **Oracle:** proxy.Requests == ["CONNECT vpn.example.com:443"] and client.State == "connected"
 - **Test doubles:** local CONNECT stub, fake upstream wstunnel
 - **Test:** `internal/vpn_over_https.tdd.go::SC-006-b`
 
@@ -217,7 +217,7 @@
 #### SC-007-a — PAC returning PROXY yields that proxy  `unit` `red`
 
 - **Given** a PAC file whose FindProxyForURL returns PROXY corp-proxy:8080
-- **When** it is evaluated for https://vpn.emcognito.com
+- **When** it is evaluated for https://vpn.example.com
 - **Then** the resolved proxy is corp-proxy on 8080
 - **Oracle:** resolved.Kind == "proxy" and resolved.Host == "corp-proxy" and resolved.Port == 8080
 - **Test:** `internal/vpn_over_https.tdd.go::SC-007-a`
@@ -431,10 +431,10 @@
 
 #### SC-013-c — Caddy config enables automatic HTTPS for the domain  `unit` `red`
 
-- **Given** an endpoint domain of vpn.emcognito.com and a site root
+- **Given** an endpoint domain of vpn.example.com and a site root
 - **When** the Caddyfile is rendered
 - **Then** the site block names the domain, serves the static root and proxies the secret path
-- **Oracle:** rendered contains "vpn.emcognito.com {" and "root * " and "reverse_proxy 127.0.0.1:8081"
+- **Oracle:** rendered contains "vpn.example.com {" and "root * " and "reverse_proxy 127.0.0.1:8081"
 - **Test:** `internal/vpn_over_https.tdd.go::SC-013-c`
 
 ### REQ-014 — The WireGuard and Caddy configurations carry the required security parameters.
@@ -469,45 +469,45 @@
 
 **Priority:** P0 · **Type:** constraint · **PRD:** §5 Pass its own release gate
 
-#### SC-015-a — Required community files are present  `contract` `red`
+#### SC-015-a — Required community files are present  `contract` `green`
 
 - **Given** a checkout of the repository
 - **When** the compliance check runs
 - **Then** README LICENSE CHANGELOG CONTRIBUTING CODE_OF_CONDUCT SECURITY MAINTAINERS SUPPORT and dependabot config all exist
 - **Oracle:** every required path resolves with a non-empty file
-- **Test:** `internal/vpn_over_https.tdd.go::SC-015-a`
+- **Test:** `internal/compliance/compliance_test.go::TestRequiredCommunityFilesExist`
 
-#### SC-015-b — Licence is Apache-2.0 and metadata agrees  `contract` `red`
+#### SC-015-b — Licence is Apache-2.0 and metadata agrees  `contract` `green`
 
 - **Given** a checkout of the repository
 - **When** the licence check runs
 - **Then** LICENSE contains the Apache License 2.0 text and every package metadata file declares Apache-2.0
 - **Oracle:** LICENSE contains "Apache License" and "Version 2.0" and spdx == "Apache-2.0"
-- **Test:** `internal/vpn_over_https.tdd.go::SC-015-b`
+- **Test:** `internal/compliance/compliance_test.go::TestLicenceIsApache20`
 
-#### SC-015-c — Every workflow action is pinned to a commit SHA  `contract` `red`
+#### SC-015-c — Every workflow action is pinned to a commit SHA  `contract` `green`
 
 - **Given** the workflow directory
 - **When** the workflow audit runs
 - **Then** every uses entry has a 40 character SHA and no workflow has write-all permissions
 - **Oracle:** pinned_violations == 0 and broad_permissions == 0
-- **Test:** `internal/vpn_over_https.tdd.go::SC-015-c`
+- **Test:** `internal/compliance/compliance_test.go::TestEveryWorkflowActionIsPinnedToASHA`
 
-#### SC-015-d — No risky file is tracked  `contract` `red`
+#### SC-015-d — No risky file is tracked  `contract` `green`
 
 - **Given** the tracked file list
 - **When** the risky-file check runs
 - **Then** no env file private key kubeconfig or credential store is present
 - **Oracle:** risky_hits == 0
-- **Test:** `internal/vpn_over_https.tdd.go::SC-015-d`
+- **Test:** `internal/compliance/compliance_test.go::TestNoRiskyFileIsTracked`
 
-#### SC-015-e — Every documented verb exists in the CLI  `contract` `red`
+#### SC-015-e — Every documented verb exists in the CLI  `contract` `green`
 
 - **Given** the README and the compiled CLI help
 - **When** the docs check compares them
 - **Then** every vpnctl verb mentioned in the README is accepted by the binary
 - **Oracle:** unknown_verbs == 0
-- **Test:** `internal/vpn_over_https.tdd.go::SC-015-e`
+- **Test:** `internal/compliance/compliance_test.go::TestEveryDocumentedVerbExists`
 
 ### REQ-016 — The client keeps its own transport reachable by pinning 127.0.0.1 to lo0 and the server IP to the physical gateway, and blocks IPv6 while the tunnel is up because mx1 has no IPv6 path.
 
@@ -515,10 +515,10 @@
 
 #### SC-016-a — Loopback is re-pointed at lo0 and the server IP pinned to the captured gateway  `unit` `red`
 
-- **Given** a captured physical gateway of 192.168.86.1 and a server IP of 104.131.180.113
+- **Given** a captured physical gateway of 192.168.86.1 and a server IP of 203.0.113.10
 - **When** the client routing plan is rendered
-- **Then** it contains a host route for 127.0.0.1 via lo0 and a host route for 104.131.180.113 via 192.168.86.1
-- **Oracle:** plan contains "127.0.0.1 -interface lo0" and "104.131.180.113 -gateway 192.168.86.1"
+- **Then** it contains a host route for 127.0.0.1 via lo0 and a host route for 203.0.113.10 via 192.168.86.1
+- **Oracle:** plan contains "127.0.0.1 -interface lo0" and "203.0.113.10 -gateway 192.168.86.1"
 - **Test:** _not scaffolded_
 
 #### SC-016-b — IPv6 is blocked rather than carried  `unit` `green`
