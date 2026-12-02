@@ -95,6 +95,16 @@ teardown_now() {
         echo "warning: DNS did not restore; run: sudo $VPNCTL dns restore --in $DNS_SNAPSHOT" >&2
     fi
 
+    # Resolver routes were pinned for the tunnel's lifetime; drop them so DNS
+    # follows host routing again. Done here, not in the down script, so a
+    # failed bring-up cleans up too.
+    if [ -f "$STATE_DIR/dnsroutes" ]; then
+      while IFS= read -r ns; do
+        [ -n "$ns" ] && /sbin/route -n delete -inet "$ns" >/dev/null 2>&1 || true
+      done < "$STATE_DIR/dnsroutes"
+      rm -f "$STATE_DIR/dnsroutes"
+    fi
+
     # The host is restored, so the next run must capture fresh state rather
     # than inheriting this run's values.
     rm -f "$IPV6_SNAPSHOT"

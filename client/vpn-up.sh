@@ -67,6 +67,17 @@ GW=$(route -n get default | awk '/gateway:/{print $2}')
 echo "physical gateway: $GW"
 echo "$GW" > "$STATE_DIR/gateway"
 
+# Pin the resolvers to the physical gateway as well. Once the tunnel's routes
+# are installed, a query to 1.1.1.1 is routed into the tunnel - which cannot
+# carry it until the handshake completes. DNS then depends on the very thing it
+# is needed to bootstrap, every lookup in that window fails, macOS caches the
+# failure, and clients hang long after the tunnel is healthy.
+for ns in $(scutil --dns 2>/dev/null | sed -n 's/.*nameserver\[[0-9]*\] : //p' |
+            grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | sort -u); do
+  /sbin/route -n add -inet "$ns" -gateway "$GW" 2>/dev/null || true
+  printf '%s\n' "$ns" >> "$STATE_DIR/dnsroutes"
+done
+
 # Pin the endpoint to the physical gateway before the transport starts.
 # PostUp pins it again during wg-quick up, but by then wstunnel may already be
 # mid-connection and that route change kills it - observed as a ten second
