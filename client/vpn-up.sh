@@ -101,6 +101,7 @@ if lsof -nP -iUDP:51820 >/dev/null 2>&1; then
 fi
 
 "$WSTUNNEL" client --tls-verify-certificate \
+  --connection-min-idle 2 \
   -P "$(cat "$VPN_DIR/secret")" \
   -L 'udp://51820:127.0.0.1:51820?timeout_sec=0' \
   wss://$ENDPOINT_DOMAIN:443 > "$STATE_DIR/wstunnel.log" 2>&1 &
@@ -111,6 +112,26 @@ kill -0 "$(cat "$PIDFILE")" 2>/dev/null || {
   teardown_now
   die "transport failed to start"
 }
+
+# Let the pool establish before WireGuard comes up.
+#
+# wstunnel opens its TLS connection lazily on the first datagram, and on this
+# network that first attempt times out after ten seconds and retries. When the
+# first datagram comes from WireGuard, the cost lands on the user's first
+# request: measured at 14.5s and 18.9s for the first connections to a new host,
+# then 0.35s once the transport existed. --connection-min-idle pre-builds the
+# connection so that cost is paid here instead.
+w=0
+PID=$(cat "$PIDFILE")
+while [ $w -lt 15 ]; do
+  if lsof -nP -p "$PID" -iTCP:443 2>/dev/null | grep -q ESTABLISHED; then break; fi
+  sleep 1; w=$((w+1))
+done
+if [ $w -ge 15 ]; then
+  echo "warning: transport pool not established after 15s; continuing" >&2
+else
+  echo "transport: ready after ${w}s"
+fi
 
 # --- 4. wireguard ----------------------------------------------------------
 "$WG_QUICK" up "$CONF" || { teardown_now; die "wg-quick up failed"; }
