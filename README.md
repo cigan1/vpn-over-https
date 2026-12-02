@@ -1,7 +1,8 @@
 # vpn-over-https
 
-A self-hosted VPN whose wire traffic is ordinary HTTPS on port 443, built to survive a
-TLS-inspecting corporate proxy that blocks VPN products by category.
+This project is a self-hosted VPN built for operators who have a Linux host and a Mac. Its
+wire traffic is ordinary HTTPS on port 443. It exists to solve one problem: working from a network that
+allows only HTTPS through a TLS-inspecting proxy and blocks VPN products by category.
 
 **Status: working, pre-release.** The server stack and a manual macOS client are verified
 end to end. The `vpnctl` CLI, the kill switch and the open-source release files are in
@@ -166,6 +167,31 @@ verification and leak-guard status, in the same card layout as the quota widget.
 No root and no daemon: the app runs a bundled `vpnctl status`, which reads
 `netstat -ib` and `ifconfig`, both readable by any user. `vpn-up.sh` opens it
 and `vpn-down.sh` quits it, so the widget exists only while the tunnel does.
+
+## Development
+
+```sh
+go vet ./...
+go test ./... -count=1
+for f in client/*.sh scripts/*.sh deploy/*.sh; do sh -n "$f"; done
+(cd macos/VPNWidget && swift build -c release)
+```
+
+`go test ./...` includes `internal/compliance`, which is this repository's release
+gate: required community files, a pinned action in every workflow, no
+`write-all` permission, no tracked secret-shaped file, and no README verb the CLI
+does not implement.
+
+## Support
+
+Bugs and questions go to GitHub issues; vulnerabilities go through
+[SECURITY.md](SECURITY.md). There is no support contract and no response-time
+promise. See [SUPPORT.md](SUPPORT.md) for what to include.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Every fix needs a test that fails before
+it, and pull requests are gated by the compliance tests above.
 
 ## Documentation
 

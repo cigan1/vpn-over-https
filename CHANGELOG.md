@@ -1,0 +1,33 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project uses
+[semantic versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- Server bootstrap for Ubuntu 24.04: Caddy terminating TLS on 443 with ACME over
+  `tls-alpn-01`, `wstunnel` on loopback, WireGuard on loopback with NAT.
+- macOS client scripts that snapshot host DNS and IPv6, pin the endpoint route to
+  the physical gateway, reconnect, and restore the host exactly on teardown.
+- `vpnctl` with `status`, `dns`, `teardown`, `leakguard`, `ruleset` and `wgstat`.
+- pf leak guard that permits loopback, the tunnel, local subnets and the HTTPS
+  endpoint, and drops everything else.
+- Menu bar widget showing tunnel state, throughput, egress verification and
+  leak-guard status; it appears with the tunnel and quits with it.
+- Clarified specification and a TDD artifact covering the intended v1 scope.
+- Apache-2.0 licence and release-readiness files.
+
+### Verified
+
+- Full-tunnel IPv4 egress from macOS through mx1, on a network that only allows
+  HTTPS and drops ICMP.
+- Teardown that restores IPv4, DNS and IPv6 without a re-login.
+
+### Known gaps
+
+- The TDD artifact specifies peers, an installer snapshot/verify step, HTTP
+  CONNECT proxy support, PAC evaluation, a seven-check doctor and certificate
+  status. Those are not implemented yet; the artifact is the plan, not a claim.

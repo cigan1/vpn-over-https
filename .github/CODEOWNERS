@@ -1,0 +1,16 @@
+# Default owner for everything in the repository.
+* @cigan1
+
+# Release automation and supply chain.
+/.github/ @cigan1
+
+# Secret handling, the pf ruleset, and anything that can strand a host.
+/internal/leakguard/ @cigan1
+/internal/teardown/ @cigan1
+/client/ @cigan1
+/deploy/ @cigan1
+
+# Governance files.
+/CODE_OF_CONDUCT.md @cigan1
+/SECURITY.md @cigan1
+/CONTRIBUTING.md @cigan1

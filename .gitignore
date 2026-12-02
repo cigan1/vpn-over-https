@@ -1,4 +1,5 @@
 # build output
+client/bin/
 .build/
 /bin/
 /dist/

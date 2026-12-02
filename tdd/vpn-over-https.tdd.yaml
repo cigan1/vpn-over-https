@@ -592,7 +592,9 @@ requirements:
         when: the compliance check runs
         then: README LICENSE CHANGELOG CONTRIBUTING CODE_OF_CONDUCT SECURITY MAINTAINERS SUPPORT and dependabot config all exist
         oracle: 'every required path resolves with a non-empty file'
-        status: red
+        status: green
+        test_ref: internal/compliance/compliance_test.go::TestRequiredCommunityFilesExist
+        red_verified: 2026-12-02
         tags: [oss, compliance]
       - id: SC-015-b
         test_ref: "internal/vpn_over_https.tdd.go::SC-015-b"
@@ -602,7 +604,9 @@ requirements:
         when: the licence check runs
         then: LICENSE contains the Apache License 2.0 text and every package metadata file declares Apache-2.0
         oracle: 'LICENSE contains "Apache License" and "Version 2.0" and spdx == "Apache-2.0"'
-        status: red
+        status: green
+        test_ref: internal/compliance/compliance_test.go::TestLicenceIsApache20
+        red_verified: 2026-12-02
         tags: [oss, licence]
       - id: SC-015-c
         test_ref: "internal/vpn_over_https.tdd.go::SC-015-c"
@@ -612,7 +616,9 @@ requirements:
         when: the workflow audit runs
         then: every uses entry has a 40 character SHA and no workflow has write-all permissions
         oracle: 'pinned_violations == 0 and broad_permissions == 0'
-        status: red
+        status: green
+        test_ref: internal/compliance/compliance_test.go::TestEveryWorkflowActionIsPinnedToASHA
+        red_verified: 2026-12-02
         tags: [oss, supply-chain]
       - id: SC-015-d
         test_ref: "internal/vpn_over_https.tdd.go::SC-015-d"
@@ -622,7 +628,9 @@ requirements:
         when: the risky-file check runs
         then: no env file private key kubeconfig or credential store is present
         oracle: 'risky_hits == 0'
-        status: red
+        status: green
+        test_ref: internal/compliance/compliance_test.go::TestNoRiskyFileIsTracked
+        red_verified: 2026-12-02
         negative: true
         tags: [oss, secrets]
       - id: SC-015-e
@@ -633,7 +641,9 @@ requirements:
         when: the docs check compares them
         then: every vpnctl verb mentioned in the README is accepted by the binary
         oracle: 'unknown_verbs == 0'
-        status: red
+        status: green
+        test_ref: internal/compliance/compliance_test.go::TestEveryDocumentedVerbExists
+        red_verified: 2026-12-02
         tags: [oss, docs]
 
 
