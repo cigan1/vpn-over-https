@@ -160,3 +160,38 @@ func TestEveryDocumentedVerbExists(t *testing.T) {
 		}
 	}
 }
+
+// Dependabot once bumped actions/checkout in one workflow and left another on an
+// older SHA, both claiming the same version. Two pins for one action means one
+// of them is stale, and nothing catches it until something breaks.
+func TestWorkflowsUseOnePinPerAction(t *testing.T) {
+	root := repoRoot(t)
+	dir := filepath.Join(root, ".github", "workflows")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("no workflows directory: %v", err)
+	}
+	useRE := regexp.MustCompile(`uses:\s*([^@\s]+)@([0-9a-f]{40})\s*(?:#\s*(.*))?$`)
+	seen := map[string]map[string][]string{}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".yml") {
+			continue
+		}
+		for _, line := range strings.Split(read(t, root, filepath.Join(".github", "workflows", e.Name())), "\n") {
+			m := useRE.FindStringSubmatch(strings.TrimSpace(line))
+			if m == nil {
+				continue
+			}
+			action, sha, comment := m[1], m[2], strings.TrimSpace(m[3])
+			if seen[action] == nil {
+				seen[action] = map[string][]string{}
+			}
+			seen[action][sha] = append(seen[action][sha], e.Name()+" "+comment)
+		}
+	}
+	for action, shas := range seen {
+		if len(shas) > 1 {
+			t.Errorf("%s is pinned to %d different commits: %v", action, len(shas), shas)
+		}
+	}
+}
