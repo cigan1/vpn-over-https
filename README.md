@@ -1,0 +1,158 @@
+# vpn-over-https
+
+A self-hosted VPN whose wire traffic is ordinary HTTPS on port 443, built to survive a
+TLS-inspecting corporate proxy that blocks VPN products by category.
+
+**Status: working, pre-release.** The server stack and a manual macOS client are verified
+end to end. The `vpnctl` CLI, the kill switch and the open-source release files are in
+progress — see [Status](#status).
+
+| | |
+|---|---|
+| **Audience** | One operator with a Linux host and a Mac, working from networks that only allow HTTPS |
+| **Problem** | Port 443 through an inspecting proxy is the only egress, and commercial VPNs are blocked |
+| **Outcome** | The Mac's traffic leaves through your own server, and the network in between sees one HTTPS connection to your domain |
+| **Stack** | Caddy (TLS, ACME) → `wstunnel` (loopback) → WireGuard (loopback) → NAT |
+| **Licence** | Apache-2.0 |
+
+## Use this when
+
+- You own a Linux host with a public IP and want a trusted egress from restrictive networks.
+- The filter allows HTTPS on 443 and terminates TLS with its own CA.
+- You want the endpoint on your own domain, with a real certificate.
+
+## Not a fit when
+
+- You need a multi-user product with a dashboard. This is one operator and CLI verbs.
+- You are behind a state firewall that blocks by SNI and actively probes servers. A
+  TLS-inspecting proxy and a national firewall need opposite designs; this targets the former.
+- Your networks block all outbound traffic, including 443.
+- You need split tunnelling, site-to-site, or mobile clients. All three are out of scope.
+
+## How it works
+
+```
+Mac ──┬── WireGuard (utun, 10.66.0.2) ──┐
+      └── wstunnel client ──────────────┤
+                                        │  TLS on 443, optionally through an HTTP CONNECT proxy
+                                        ▼
+                     Caddy   vpn.example.com:443
+                     ├── GET /            → static page, 200
+                     ├── GET /anything    → 404, identical to an unknown path
+                     └── upgrade /<secret> → 127.0.0.1:8081
+                                        ▼
+                     wstunnel server (restrict-to 127.0.0.1:51820)
+                                        ▼
+                     WireGuard wg0 10.66.0.0/24 on loopback → NAT → eth0
+```
+
+Two design notes that are not obvious and cost real debugging time:
+
+- The Caddy matcher must be **path only**. Adding `header Connection *Upgrade*` conditions
+  silently returns 404 to `wstunnel`'s upgrade.
+- `wg-quick` adds a host route for the WireGuard endpoint. With a loopback endpoint that
+  route points at the LAN gateway, and with catch-all `AllowedIPs` the tunnel's own TCP
+  transport then loops and times out. The client must re-point `127.0.0.1` at `lo0` and pin
+  the server IP to the physical gateway captured before the default route changes.
+
+## Quickstart
+
+Prerequisites: Ubuntu 22.04/24.04 with root or passwordless sudo, a DNS `A` record for the
+endpoint pointing at the host, and inbound TCP 443 open at the provider firewall. Port 80 is
+**not** required: certificates are issued with `tls-alpn-01` on 443.
+
+```sh
+DOMAIN=vpn.example.com sudo ./deploy/install-server.sh
+```
+
+The installer refuses to run if something else already owns 80 or 443, generates the server
+key and path secret once, and is safe to re-run.
+
+Expected output:
+
+```
+[vpn] wstunnel: active
+[vpn] caddy: active
+[vpn] wireguard: up
+
+[vpn] server public key: <base64>
+[vpn] tunnel path secret: <32 hex>
+[vpn] endpoint: wss://vpn.example.com:443
+```
+
+Verify from anywhere:
+
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' https://vpn.example.com/       # 200
+curl -s -o /dev/null -w '%{http_code}\n' https://vpn.example.com/zzz    # 404
+```
+
+## macOS client
+
+```sh
+brew install wstunnel wireguard-tools wireguard-go
+```
+
+Create the peer on the server, then write a profile whose `Endpoint` is `127.0.0.1:51820`
+and run the client beside it:
+
+```sh
+wstunnel client --tls-verify-certificate \
+  -P "$(cat /etc/vpn-over-https/path-secret)" \
+  -L 'udp://51820:127.0.0.1:51820?timeout_sec=0' \
+  wss://vpn.example.com:443
+```
+
+The profile needs these lines, which the `vpnctl` client will generate:
+
+```ini
+[Interface]
+Address = 10.66.0.2/32
+DNS = 1.1.1.1
+MTU = 1280
+PostUp = /sbin/route -n delete -inet 127.0.0.1 2>/dev/null || true; /sbin/route -n add -inet 127.0.0.1 -interface lo0; /sbin/route -n add -inet <server-ip> -gateway <captured-gateway>
+
+[Peer]
+PublicKey = <server public key>
+AllowedIPs = 0.0.0.0/0
+Endpoint = 127.0.0.1:51820
+PersistentKeepalive = 25
+```
+
+`AllowedIPs` carries **IPv4 only**. The reference host has no IPv6 path, so `::/0` would
+blackhole IPv6, and omitting it without a block would leak IPv6 outside the tunnel. The
+kill switch will close that gap; until it exists, do not rely on this for IPv6 privacy.
+
+## Security notes
+
+- Under TLS inspection the appliance can see that a long-lived WebSocket to one domain
+  exists. It cannot read inside it: WireGuard's keys are the real authentication.
+- The path secret is visible to an inspecting proxy. It prevents the server being an open
+  relay, nothing more. `--restrict-to 127.0.0.1:51820` makes a leaked secret nearly worthless.
+- The VPN egress shares an IP with the host's mail server. Traffic that draws abuse reports
+  can damage mail reputation.
+- Mutual TLS cannot be used on inspected networks: the client certificate is presented to
+  the appliance, which then connects without it.
+- Whether using this on a given network is permitted is your responsibility.
+
+## Status
+
+| Piece | State |
+|---|---|
+| Server stack (Caddy, wstunnel, WireGuard, NAT) | Working, verified |
+| ACME over `tls-alpn-01` with port 80 closed | Working, verified |
+| Probe resistance (`404` on the secret path) | Working, verified |
+| Full-tunnel IPv4 egress from macOS | Working, verified |
+| `vpnctl` CLI (Go) | Not started |
+| Kill switch with proxy and DNS exemptions | Not started |
+| IPv6 block | Not started |
+| Community files, CI, Scorecard | `LICENSE` only |
+
+## Documentation
+
+- [`docs/prd/vpn-over-https.md`](docs/prd/vpn-over-https.md) — the clarified spec, decision log and assumptions
+- [`tdd/vpn-over-https.tdd.yaml`](tdd/vpn-over-https.tdd.yaml) — 16 requirements, 52 scenarios
+
+## Licence
+
+Apache-2.0. See [`LICENSE`](LICENSE).

@@ -1,0 +1,18 @@
+# build output
+/bin/
+/dist/
+.pytest_cache/
+.tdd/
+*.test
+
+# local secrets and generated client material
+*.key
+*.pub
+secret
+secrets/
+.env
+.env.*
+!.env.example
+
+# macOS
+.DS_Store

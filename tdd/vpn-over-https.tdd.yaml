@@ -1,0 +1,668 @@
+schema: tdd-artifact/v1
+feature: vpn-over-https
+title: VPN over HTTPS gateway on mx1
+source:
+  prd: docs/prd/vpn-over-https.md
+  prd_sha256: "edf2e94aece7ef4cc90f86e138a9473b6da6b7c3cc453c086a477b14dc1af66c"
+defaults:
+  priority: P1
+non_goals:
+  - No iOS or Android apps.
+  - No web UI or user management.
+  - No site-to-site or LAN access.
+  - No split tunnelling.
+  - No Windows or Linux desktop clients.
+  - No new tunnel protocol.
+
+requirements:
+  - id: REQ-001
+    text: Installing the gateway refuses to proceed when a required port is bound, and writes nothing when it refuses.
+    priority: P0
+    prd_ref: "§5 Install without disturbing mail - criterion 3"
+    scenarios:
+      - id: SC-001-a
+        test_ref: "internal/vpn_over_https.tdd.go::SC-001-a"
+        level: unit
+        title: Bound port 443 aborts the install with exit 3
+        given: a host where port 443 is already bound by another unit
+        when: the installer plans the gateway layout
+        then: it returns a refusal naming the unit and port and performs no writes
+        oracle: 'err is PortConflict with Port 443 and Unit non-empty, exit code 3, files_written == 0'
+        doubles: listener table injected, no real socket
+        status: red
+        negative: true
+        tags: [install, ports]
+
+  - id: REQ-002
+    text: The installer captures a pre-install snapshot and a later verify reports zero service changes on a host it did not disturb.
+    priority: P0
+    prd_ref: "§5 Install without disturbing mail - criteria 1 and 2"
+    scenarios:
+      - id: SC-002-a
+        test_ref: "internal/vpn_over_https.tdd.go::SC-002-a"
+        level: unit
+        title: Snapshot records units, listeners and file hashes
+        given: a host manifest of 3 units, 2 listeners and 1 postfix config file
+        when: the snapshot is taken
+        then: every unit state, listener and file digest appears in the snapshot
+        oracle: 'len(snapshot.Units) == 3 and len(snapshot.Listeners) == 2 and len(snapshot.Files) == 1'
+        doubles: fake systemctl and fake filesystem
+        status: red
+        tags: [install, snapshot]
+      - id: SC-002-b
+        test_ref: "internal/vpn_over_https.tdd.go::SC-002-b"
+        level: unit
+        title: Verify reports no change when nothing moved
+        given: a snapshot taken before instalment and an identical host state after
+        when: verify compares them
+        then: it reports zero changed units and zero new listeners
+        oracle: 'diff.ChangedUnits == 0 and diff.NewListeners == 0 and diff.OK == true'
+        doubles: fake systemctl
+        status: red
+        tags: [install, snapshot]
+      - id: SC-002-c
+        test_ref: "internal/vpn_over_https.tdd.go::SC-002-c"
+        level: unit
+        title: Verify names the unit that changed
+        given: a snapshot where postfix was active and a host state where postfix is failed
+        when: verify compares them
+        then: it reports postfix as changed and does not report success
+        oracle: 'diff.ChangedUnits contains "postfix" and diff.OK == false'
+        doubles: fake systemctl
+        status: red
+        negative: true
+        tags: [install, snapshot]
+      - id: SC-002-d
+        test_ref: "internal/vpn_over_https.tdd.go::SC-002-d"
+        level: integration
+        title: Install then uninstall leaves the tree byte-identical
+        given: a temporary root containing a fake postfix unit and config
+        when: install and then uninstall run against that root
+        then: every pre-existing file has its original digest and no VPN unit remains
+        oracle: 'all original files match their recorded sha256 and find(root, "vpn-*") == []'
+        doubles: real temporary directory, fake systemctl runner
+        status: red
+        tags: [install, idempotent]
+
+  - id: REQ-003
+    text: Adding a peer writes a profile and a client config, records the peer, and assigns the next free tunnel address.
+    priority: P0
+    prd_ref: "§5 Enrol a Mac device - criterion 1"
+    scenarios:
+      - id: SC-003-a
+        test_ref: "internal/vpn_over_https.tdd.go::SC-003-a"
+        level: unit
+        title: First peer receives 10.66.0.2
+        given: a server config with no peers
+        when: a peer named macbook is added
+        then: the peer receives 10.66.0.2 and is recorded by name
+        oracle: 'peer.Address == "10.66.0.2/32" and store.Has("macbook")'
+        status: red
+        tags: [peers, keys]
+      - id: SC-003-b
+        test_ref: "internal/vpn_over_https.tdd.go::SC-003-b"
+        level: unit
+        title: Second peer receives the next address
+        given: a server config where macbook already holds 10.66.0.2
+        when: a peer named mac-mini is added
+        then: it receives 10.66.0.3 and macbook is untouched
+        oracle: 'newPeer.Address == "10.66.0.3/32" and existing "macbook" still has 10.66.0.2/32'
+        status: red
+        tags: [peers, keys]
+      - id: SC-003-c
+        test_ref: "internal/vpn_over_https.tdd.go::SC-003-c"
+        level: unit
+        title: Duplicate peer name is refused with exit 4
+        given: a server config that already has a peer named macbook
+        when: macbook is added again without rotate
+        then: the command refuses and does not replace the existing key
+        oracle: 'err is PeerExists with name macbook, exit code 4, and the stored public key is unchanged'
+        status: red
+        negative: true
+        tags: [peers, errors]
+      - id: SC-003-d
+        test_ref: "internal/vpn_over_https.tdd.go::SC-003-d"
+        level: unit
+        title: Peer profile is written with mode 0600
+        given: a peer is added with an output path in a temporary directory
+        when: the profile file is written
+        then: the file mode is 0600 and the private key appears in the file
+        oracle: 'stat.Mode().Perm() == 0o600 and file contains "PrivateKey"'
+        status: red
+        tags: [peers, secrets]
+      - id: SC-003-e
+        test_ref: "internal/vpn_over_https.tdd.go::SC-003-e"
+        level: unit
+        title: Private key never reaches stdout
+        given: a peer is added in normal mode
+        when: the command renders its human output
+        then: the private key does not appear in the printed output
+        oracle: 'stdout does not contain the generated private key string and file does'
+        status: red
+        tags: [peers, secrets]
+
+  - id: REQ-004
+    text: The client installation stages a wstunnel client config that points at the configured endpoint and secret path, and a launchd plist that references the installed binary.
+    priority: P0
+    prd_ref: "§5 Enrol a Mac device - criterion 2"
+    scenarios:
+      - id: SC-004-a
+        test_ref: "internal/vpn_over_https.tdd.go::SC-004-a"
+        level: unit
+        title: Client config uses the wss endpoint and loopback UDP forward
+        given: a profile with endpoint vpn.emcognito.com and secret path s3cr3t
+        when: the client config is rendered
+        then: it targets wss on port 443 with that path and forwards udp to 127.0.0.1:51820
+        oracle: 'config contains "wss://vpn.emcognito.com:443" and "s3cr3t" and "udp://51820:127.0.0.1:51820"'
+        status: red
+        tags: [client, config]
+      - id: SC-004-b
+        test_ref: "internal/vpn_over_https.tdd.go::SC-004-b"
+        level: unit
+        title: LaunchDaemon plist is valid and points at the binary
+        given: an install prefix of /usr/local/bin/vpnctl
+        when: the launchd plist is rendered
+        then: it is well-formed XML with RunAtLoad true and a program path that exists in the plan
+        oracle: 'plist parses as XML and Label == "com.vpnoverhttps.client" and RunAtLoad == true'
+        status: red
+        tags: [client, launchd]
+
+  - id: REQ-005
+    text: A direct connection reaches the connected state and doctor confirms the observed egress address matches the expected server address.
+    priority: P0
+    prd_ref: "§5 Connect on an open network"
+    scenarios:
+      - id: SC-005-a
+        test_ref: "internal/vpn_over_https.tdd.go::SC-005-a"
+        level: unit
+        title: Egress check passes when observed equals expected
+        given: an echo response carrying 104.131.180.113 and an expected value of the same
+        when: the egress check runs
+        then: it reports pass
+        oracle: 'check.State == "pass"'
+        doubles: echo endpoint replaced by a local HTTP server
+        status: red
+        tags: [doctor, egress]
+      - id: SC-005-b
+        test_ref: "internal/vpn_over_https.tdd.go::SC-005-b"
+        level: unit
+        title: Egress check fails and names both addresses when they differ
+        given: an echo response carrying 203.0.113.9 and an expected value of 104.131.180.113
+        when: the egress check runs
+        then: it reports fail and the message contains both addresses
+        oracle: 'check.State == "fail" and message contains "203.0.113.9" and "104.131.180.113"'
+        doubles: local HTTP server
+        status: red
+        negative: true
+        tags: [doctor, egress]
+      - id: SC-005-c
+        level: acceptance
+        title: Client connects through a loopback wstunnel server
+        given: a wstunnel server on 127.0.0.1 with a known path secret and a UDP echo behind it
+        when: the client connects with that config
+        then: it reports connected and the forwarded UDP datagram arrives
+        oracle: 'client.State == "connected" within 15s and echo payload round-trips byte-identical'
+        doubles: real wstunnel binary, no WireGuard kernel module
+        status: red
+        tags: [client, acceptance]
+
+  - id: REQ-006
+    text: The client issues an HTTP CONNECT to the proxy when one is configured, and refuses to fall back to a direct connection when the proxy rejects it.
+    priority: P0
+    prd_ref: "§5 Connect through the corporate proxy - criterion 1 and error criterion"
+    scenarios:
+      - id: SC-006-a
+        test_ref: "internal/vpn_over_https.tdd.go::SC-006-a"
+        level: unit
+        title: Proxy URL parsing accepts scheme, host, port and credentials
+        given: the proxy string https://user:pass@proxy.corp:8080
+        when: it is parsed
+        then: scheme, host, port, user and password are separated
+        oracle: 'p.Scheme == "https" and p.Host == "proxy.corp" and p.Port == 8080 and p.User == "user"'
+        status: red
+        tags: [proxy, parsing]
+      - id: SC-006-b
+        test_ref: "internal/vpn_over_https.tdd.go::SC-006-b"
+        level: integration
+        title: CONNECT through an authenticating proxy reaches the upgrade
+        given: a local CONNECT proxy requiring basic credentials
+        when: the client connects through it with credentials supplied
+        then: the proxy records a CONNECT to vpn.emcognito.com:443 and the client reaches connected
+        oracle: 'proxy.Requests == ["CONNECT vpn.emcognito.com:443"] and client.State == "connected"'
+        doubles: local CONNECT stub, fake upstream wstunnel
+        status: red
+        tags: [proxy, integration]
+      - id: SC-006-c
+        test_ref: "internal/vpn_over_https.tdd.go::SC-006-c"
+        level: unit
+        title: 407 without credentials exits 5 with no direct fallback
+        given: a proxy that answers 407 to a request without credentials
+        when: the client connects without a proxy user
+        then: it exits 5 with a message naming --proxy-user and makes no direct attempt
+        oracle: 'exit code 5, message contains "--proxy-user", and direct_attempts == 0'
+        doubles: local CONNECT stub counting direct connections
+        status: red
+        negative: true
+        tags: [proxy, errors]
+
+  - id: REQ-007
+    text: A PAC file is evaluated for the endpoint URL and the resulting proxy, or DIRECT, is used.
+    priority: P0
+    prd_ref: "§5 Connect through the corporate proxy - criterion 2"
+    scenarios:
+      - id: SC-007-a
+        test_ref: "internal/vpn_over_https.tdd.go::SC-007-a"
+        level: unit
+        title: PAC returning PROXY yields that proxy
+        given: a PAC file whose FindProxyForURL returns PROXY corp-proxy:8080
+        when: it is evaluated for https://vpn.emcognito.com
+        then: the resolved proxy is corp-proxy on 8080
+        oracle: 'resolved.Kind == "proxy" and resolved.Host == "corp-proxy" and resolved.Port == 8080'
+        status: red
+        tags: [pac, proxy]
+      - id: SC-007-b
+        test_ref: "internal/vpn_over_https.tdd.go::SC-007-b"
+        level: unit
+        title: PAC returning DIRECT yields a direct connection
+        given: a PAC file whose FindProxyForURL returns DIRECT
+        when: it is evaluated
+        then: the resolved kind is direct
+        oracle: 'resolved.Kind == "direct"'
+        status: red
+        tags: [pac, proxy]
+      - id: SC-007-c
+        test_ref: "internal/vpn_over_https.tdd.go::SC-007-c"
+        level: unit
+        title: PAC fallback list uses the first proxy entry
+        given: a PAC returning PROXY dead:1 then PROXY live:8080
+        when: it is evaluated
+        then: the first proxy entry is selected and the list is preserved for retry
+        oracle: 'resolved.Host == "dead" and len(resolved.Fallbacks) == 1 and resolved.Fallbacks[0].Host == "live"'
+        status: red
+        tags: [pac, proxy]
+      - id: SC-007-d
+        test_ref: "internal/vpn_over_https.tdd.go::SC-007-d"
+        level: unit
+        title: A PAC that throws is reported, not ignored
+        given: a PAC whose FindProxyForURL throws
+        when: it is evaluated
+        then: the error names the PAC and no proxy is assumed
+        oracle: 'err is PacError and resolved is nil'
+        status: red
+        negative: true
+        tags: [pac, errors]
+
+  - id: REQ-008
+    text: The client distinguishes an inspected TLS connection from a failing one and never silently disables verification.
+    priority: P0
+    prd_ref: "§5 Detect TLS inspection"
+    scenarios:
+      - id: SC-008-a
+        test_ref: "internal/vpn_over_https.tdd.go::SC-008-a"
+        level: integration
+        title: A certificate from a trusted issuer is reported as not inspected
+        given: a local TLS server whose certificate chains to a root in the temporary trust store
+        when: the tls check runs
+        then: it reports verified true and inspected false
+        oracle: 'check.Verified == true and check.Inspected == false'
+        doubles: local TLS server, temporary root pool
+        status: red
+        tags: [tls, inspection]
+      - id: SC-008-b
+        test_ref: "internal/vpn_over_https.tdd.go::SC-008-b"
+        level: integration
+        title: A substituted issuer is reported as inspected
+        given: a local TLS server whose issuer name differs from the leaf issuer of the real endpoint
+        when: the tls check runs against a trust store that accepts it
+        then: it reports inspected true and names the issuer
+        oracle: 'check.Inspected == true and check.Issuer contains "Corp"'
+        doubles: local TLS server with a corp-named CA
+        status: red
+        tags: [tls, inspection]
+      - id: SC-008-c
+        test_ref: "internal/vpn_over_https.tdd.go::SC-008-c"
+        level: integration
+        title: An untrusted certificate exits 6
+        given: a local TLS server with a self-signed certificate and an empty trust store
+        when: the tls check runs
+        then: it reports verified false and the command exits 6
+        oracle: 'check.Verified == false and exit code 6'
+        status: red
+        negative: true
+        tags: [tls, errors]
+      - id: SC-008-d
+        test_ref: "internal/vpn_over_https.tdd.go::SC-008-d"
+        level: unit
+        title: Insecure mode is refused without the explicit flag
+        given: a config that requests skipping verification
+        when: the client validates its options
+        then: it refuses unless the insecure flag was passed explicitly
+        oracle: 'err is InsecureRefused when flag absent, and a warning line is emitted when present'
+        status: red
+        negative: true
+        tags: [tls, safety]
+
+  - id: REQ-009
+    text: The kill switch permits traffic only to the tunnel, the configured proxy and the configured resolver, and reports a stranded state when the proxy is unreachable.
+    priority: P0
+    prd_ref: "§5 Kill switch with no leaks"
+    scenarios:
+      - id: SC-009-a
+        test_ref: "internal/vpn_over_https.tdd.go::SC-009-a"
+        level: unit
+        title: Ruleset blocks by default and passes only the exemptions
+        given: a proxy at 10.0.0.5:8080 and a resolver at 1.1.1.1
+        when: the pf ruleset is rendered
+        then: it contains pass rules for loopback, the proxy address, the resolver, and a final block
+        oracle: 'rules contain "pass quick proto tcp to 10.0.0.5 port 8080" and "pass quick proto udp to 1.1.1.1 port 53" and the last rule is "block drop all"'
+        status: red
+        tags: [leakguard, pf]
+      - id: SC-009-b
+        test_ref: "internal/vpn_over_https.tdd.go::SC-009-b"
+        level: unit
+        title: Status reports stranded when the proxy is unreachable
+        given: the kill switch is armed and a proxy that refuses connections
+        when: status runs
+        then: it reports state stranded and names the proxy address
+        oracle: 'status.State == "stranded" and status.Detail contains "10.0.0.5:8080"'
+        doubles: dialer that refuses
+        status: red
+        tags: [leakguard, status]
+      - id: SC-009-c
+        test_ref: "internal/vpn_over_https.tdd.go::SC-009-c"
+        level: unit
+        title: Disarming restores a permissive ruleset
+        given: an armed kill switch
+        when: leakguard off runs
+        then: the anchor is flushed and status reports leak_guard disarmed
+        oracle: 'anchor contents == "" and status.LeakGuard == "disarmed"'
+        doubles: fake pfctl
+        status: red
+        tags: [leakguard, pf]
+
+  - id: REQ-010
+    text: Retries follow the documented backoff and hold at five minutes without giving up silently.
+    priority: P0
+    prd_ref: "§5 Reconnect after an outage"
+    scenarios:
+      - id: SC-010-a
+        test_ref: "internal/vpn_over_https.tdd.go::SC-010-a"
+        level: unit
+        title: Backoff sequence matches the documented schedule
+        given: a client that never succeeds
+        when: ten retries are requested
+        then: the delays are 1 2 5 15 30 60 120 300 300 300 seconds
+        oracle: 'delays == [1,2,5,15,30,60,120,300,300,300]'
+        status: red
+        tags: [reconnect, backoff]
+      - id: SC-010-b
+        test_ref: "internal/vpn_over_https.tdd.go::SC-010-b"
+        level: unit
+        title: A success stops the retry loop
+        given: a client that fails twice then succeeds
+        when: the retry loop runs
+        then: it stops after the third attempt and reports connected
+        oracle: 'attempts == 3 and state == "connected"'
+        status: red
+        tags: [reconnect, backoff]
+      - id: SC-010-c
+        test_ref: "internal/vpn_over_https.tdd.go::SC-010-c"
+        level: unit
+        title: Exhaustion reports failed with attempt count
+        given: a client that always fails and a retry limit of 4
+        when: the loop exhausts
+        then: it reports failed with the attempt count and the last error
+        oracle: 'status.State == "failed" and status.Attempts == 4 and status.LastError != ""'
+        status: red
+        negative: true
+        tags: [reconnect, errors]
+
+  - id: REQ-011
+    text: Doctor runs seven checks in a fixed order, reports skipped checks, and exits with the code of the first failing check.
+    priority: P0
+    prd_ref: "§5 Seven-check doctor"
+    scenarios:
+      - id: SC-011-a
+        test_ref: "internal/vpn_over_https.tdd.go::SC-011-a"
+        level: unit
+        title: Checks run in the documented order
+        given: a doctor with all seven checks registered
+        when: it runs
+        then: the reported names are dns tcp proxy tls upgrade handshake egress in that order
+        oracle: 'names == ["dns","tcp","proxy","tls","upgrade","handshake","egress"]'
+        doubles: stub checks
+        status: red
+        tags: [doctor, ordering]
+      - id: SC-011-b
+        test_ref: "internal/vpn_over_https.tdd.go::SC-011-b"
+        level: unit
+        title: Exit code is the code of the first failing check
+        given: checks where tcp passes and tls fails with code 6 and egress fails with code 7
+        when: the run completes
+        then: the exit code is 6
+        oracle: 'exitCode == 6'
+        doubles: stub checks
+        status: red
+        tags: [doctor, exit]
+      - id: SC-011-c
+        test_ref: "internal/vpn_over_https.tdd.go::SC-011-c"
+        level: unit
+        title: Skipped checks still appear
+        given: a run where the proxy check cannot apply
+        when: output is rendered
+        then: the proxy line is present with state skip
+        oracle: 'checks["proxy"].State == "skip"'
+        status: red
+        tags: [doctor, output]
+      - id: SC-011-d
+        test_ref: "internal/vpn_over_https.tdd.go::SC-011-d"
+        level: unit
+        title: JSON output has the documented shape
+        given: a completed run
+        when: --json is requested
+        then: the object has checks keyed by the seven names and a top-level exit_code
+        oracle: 'json has 7 keys under checks and exit_code is an integer'
+        status: red
+        tags: [doctor, json]
+
+  - id: REQ-012
+    text: Revoking a peer removes it from the rendered configuration and leaves other peers intact, and an unknown name is refused with the enrolled names listed.
+    priority: P0
+    prd_ref: "§5 Revoke a device"
+    scenarios:
+      - id: SC-012-a
+        test_ref: "internal/vpn_over_https.tdd.go::SC-012-a"
+        level: unit
+        title: Revoke removes one peer and keeps the other
+        given: peers macbook and mac-mini
+        when: macbook is revoked
+        then: the rendered peer list contains only mac-mini
+        oracle: 'len(renderedPeers) == 1 and renderedPeers[0].Name == "mac-mini"'
+        status: red
+        tags: [peers, revoke]
+      - id: SC-012-b
+        test_ref: "internal/vpn_over_https.tdd.go::SC-012-b"
+        level: unit
+        title: Unknown peer exits 4 and lists names
+        given: peers macbook and mac-mini
+        when: a peer named ipad is revoked
+        then: it exits 4 with a message listing macbook and mac-mini
+        oracle: 'exit code 4 and message contains "macbook" and "mac-mini"'
+        status: red
+        negative: true
+        tags: [peers, errors]
+      - id: SC-012-c
+        test_ref: "internal/vpn_over_https.tdd.go::SC-012-c"
+        level: integration
+        title: Rendered server config excludes the revoked key
+        given: a config after revoking macbook
+        when: the WireGuard server config is rendered
+        then: the macbook public key does not appear
+        oracle: 'rendered does not contain macbook public key and does contain mac-mini key'
+        status: red
+        tags: [peers, config]
+
+  - id: REQ-013
+    text: Certificate expiry is surfaced and a renewal warning appears when fewer than thirty days remain.
+    priority: P0
+    prd_ref: "§5 Automatic certificate renewal"
+    scenarios:
+      - id: SC-013-a
+        test_ref: "internal/vpn_over_https.tdd.go::SC-013-a"
+        level: unit
+        title: Thirty days remaining triggers a warning
+        given: a leaf certificate with notAfter 29 days from now
+        when: cert status renders
+        then: it warns that renewal is due
+        oracle: 'status.DaysLeft == 29 and status.Warning == true'
+        doubles: parsed certificate fixture
+        status: red
+        tags: [tls, certificates]
+      - id: SC-013-b
+        test_ref: "internal/vpn_over_https.tdd.go::SC-013-b"
+        level: unit
+        title: Thirty one days remaining does not warn
+        given: a leaf certificate with notAfter 31 days from now
+        when: cert status renders
+        then: it does not warn
+        oracle: 'status.DaysLeft == 31 and status.Warning == false'
+        status: red
+        tags: [tls, certificates]
+      - id: SC-013-c
+        test_ref: "internal/vpn_over_https.tdd.go::SC-013-c"
+        level: unit
+        title: Caddy config enables automatic HTTPS for the domain
+        given: an endpoint domain of vpn.emcognito.com and a site root
+        when: the Caddyfile is rendered
+        then: the site block names the domain, serves the static root and proxies the secret path
+        oracle: 'rendered contains "vpn.emcognito.com {" and "root * " and "reverse_proxy 127.0.0.1:8081"'
+        status: red
+        tags: [caddy, config]
+
+  - id: REQ-014
+    text: The WireGuard and Caddy configurations carry the required security parameters.
+    priority: P0
+    type: non-functional
+    prd_ref: "§13 Non-functional requirements"
+    scenarios:
+      - id: SC-014-a
+        test_ref: "internal/vpn_over_https.tdd.go::SC-014-a"
+        level: unit
+        title: WireGuard interface MTU is 1280
+        given: a server config
+        when: the WireGuard config is rendered
+        then: the interface MTU is 1280
+        oracle: 'rendered contains "MTU = 1280"'
+        status: red
+        tags: [wireguard, nfr]
+      - id: SC-014-b
+        test_ref: "internal/vpn_over_https.tdd.go::SC-014-b"
+        level: unit
+        title: Server listens on loopback only
+        given: a server config
+        when: the WireGuard and wstunnel configs are rendered
+        then: both bind 127.0.0.1 and neither binds 0.0.0.0
+        oracle: 'rendered contains "127.0.0.1:51820" and does not contain "0.0.0.0"'
+        status: red
+        tags: [wireguard, nfr]
+      - id: SC-014-c
+        test_ref: "internal/vpn_over_https.tdd.go::SC-014-c"
+        level: unit
+        title: Certificates are renewed thirty days before expiry
+        given: a Caddyfile is rendered
+        when: the ACME settings are inspected
+        then: renewal is attempted at 30 days remaining
+        oracle: 'rendered contains "renew_before 720h"'
+        status: red
+        tags: [caddy, nfr]
+
+  - id: REQ-015
+    text: "The repository passes its own release gate: required community files exist, the licence is Apache-2.0, workflows are pinned and read-only, and no secret or risky file is tracked."
+    priority: P0
+    type: constraint
+    prd_ref: "§5 Pass its own release gate"
+    scenarios:
+      - id: SC-015-a
+        test_ref: "internal/vpn_over_https.tdd.go::SC-015-a"
+        level: contract
+        title: Required community files are present
+        given: a checkout of the repository
+        when: the compliance check runs
+        then: README LICENSE CHANGELOG CONTRIBUTING CODE_OF_CONDUCT SECURITY MAINTAINERS SUPPORT and dependabot config all exist
+        oracle: 'every required path resolves with a non-empty file'
+        status: red
+        tags: [oss, compliance]
+      - id: SC-015-b
+        test_ref: "internal/vpn_over_https.tdd.go::SC-015-b"
+        level: contract
+        title: Licence is Apache-2.0 and metadata agrees
+        given: a checkout of the repository
+        when: the licence check runs
+        then: LICENSE contains the Apache License 2.0 text and every package metadata file declares Apache-2.0
+        oracle: 'LICENSE contains "Apache License" and "Version 2.0" and spdx == "Apache-2.0"'
+        status: red
+        tags: [oss, licence]
+      - id: SC-015-c
+        test_ref: "internal/vpn_over_https.tdd.go::SC-015-c"
+        level: contract
+        title: Every workflow action is pinned to a commit SHA
+        given: the workflow directory
+        when: the workflow audit runs
+        then: every uses entry has a 40 character SHA and no workflow has write-all permissions
+        oracle: 'pinned_violations == 0 and broad_permissions == 0'
+        status: red
+        tags: [oss, supply-chain]
+      - id: SC-015-d
+        test_ref: "internal/vpn_over_https.tdd.go::SC-015-d"
+        level: contract
+        title: No risky file is tracked
+        given: the tracked file list
+        when: the risky-file check runs
+        then: no env file private key kubeconfig or credential store is present
+        oracle: 'risky_hits == 0'
+        status: red
+        negative: true
+        tags: [oss, secrets]
+      - id: SC-015-e
+        test_ref: "internal/vpn_over_https.tdd.go::SC-015-e"
+        level: contract
+        title: Every documented verb exists in the CLI
+        given: the README and the compiled CLI help
+        when: the docs check compares them
+        then: every vpnctl verb mentioned in the README is accepted by the binary
+        oracle: 'unknown_verbs == 0'
+        status: red
+        tags: [oss, docs]
+
+
+  - id: REQ-016
+    text: "The client keeps its own transport reachable by pinning 127.0.0.1 to lo0 and the server IP to the physical gateway, and blocks IPv6 while the tunnel is up because mx1 has no IPv6 path."
+    priority: P0
+    type: non-functional
+    prd_ref: "§8 R-008, R-009"
+    scenarios:
+      - id: SC-016-a
+        level: unit
+        title: Loopback is re-pointed at lo0 and the server IP pinned to the captured gateway
+        given: a captured physical gateway of 192.168.86.1 and a server IP of 104.131.180.113
+        when: the client routing plan is rendered
+        then: it contains a host route for 127.0.0.1 via lo0 and a host route for 104.131.180.113 via 192.168.86.1
+        oracle: 'plan contains "127.0.0.1 -interface lo0" and "104.131.180.113 -gateway 192.168.86.1"'
+        status: red
+        tags: [client, routing]
+      - id: SC-016-b
+        level: unit
+        title: IPv6 is blocked rather than carried
+        given: a client where the server has no IPv6 egress
+        when: the leak guard ruleset is rendered
+        then: it carries no ::/0 route and contains an explicit block for outbound IPv6
+        oracle: 'rendered does not contain "::/0" in AllowedIPs and contains "block drop quick inet6 all"'
+        status: red
+        tags: [client, ipv6, leakguard]
+
+open_questions:
+  - id: OQ-001
+    text: The PRD does not state the maximum retry count before the loop reports failed; A-008 gives a schedule but no terminal attempt count. The artifact assumes 8 attempts before reporting failed and continuing at 300 second intervals.
+    blocks: [REQ-010]
+    resolved: true
+    resolution: Resolved by A-008 plus the reconnect story in §5, which requires both a failed report and continued retries. Implementations must expose the count as a constant so it can be tuned without a test rewrite.
