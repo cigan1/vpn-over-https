@@ -405,7 +405,9 @@ requirements:
         when: ten retries are requested
         then: the delays are 1 2 5 15 30 60 120 300 300 300 seconds
         oracle: 'delays == [1,2,5,15,30,60,120,300,300,300]'
-        status: red
+        status: green
+        test_ref: internal/retry/retry_test.go::TestBackoffSchedule
+        red_verified: 2026-12-02
         tags: [reconnect, backoff]
       - id: SC-010-b
         test_ref: "internal/vpn_over_https.tdd.go::SC-010-b"
@@ -415,7 +417,9 @@ requirements:
         when: the retry loop runs
         then: it stops after the third attempt and reports connected
         oracle: 'attempts == 3 and state == "connected"'
-        status: red
+        status: green
+        test_ref: internal/retry/retry_test.go::TestSuccessStopsTheLoop
+        red_verified: 2026-12-02
         tags: [reconnect, backoff]
       - id: SC-010-c
         test_ref: "internal/vpn_over_https.tdd.go::SC-010-c"
@@ -425,7 +429,9 @@ requirements:
         when: the loop exhausts
         then: it reports failed with the attempt count and the last error
         oracle: 'status.State == "failed" and status.Attempts == 4 and status.LastError != ""'
-        status: red
+        status: green
+        test_ref: internal/retry/retry_test.go::TestExhaustionReportsTheAttemptCountAndLastError
+        red_verified: 2026-12-02
         negative: true
         tags: [reconnect, errors]
 
@@ -443,7 +449,9 @@ requirements:
         then: the reported names are dns tcp proxy tls upgrade handshake egress in that order
         oracle: 'names == ["dns","tcp","proxy","tls","upgrade","handshake","egress"]'
         doubles: stub checks
-        status: red
+        status: green
+        test_ref: internal/doctor/doctor_test.go::TestChecksRunInTheFixedOrder
+        red_verified: 2026-12-02
         tags: [doctor, ordering]
       - id: SC-011-b
         test_ref: "internal/vpn_over_https.tdd.go::SC-011-b"
@@ -454,7 +462,9 @@ requirements:
         then: the exit code is 6
         oracle: 'exitCode == 6'
         doubles: stub checks
-        status: red
+        status: green
+        test_ref: internal/doctor/doctor_test.go::TestExitCodeIsTheFirstFailure
+        red_verified: 2026-12-02
         tags: [doctor, exit]
       - id: SC-011-c
         test_ref: "internal/vpn_over_https.tdd.go::SC-011-c"
@@ -464,7 +474,9 @@ requirements:
         when: output is rendered
         then: the proxy line is present with state skip
         oracle: 'checks["proxy"].State == "skip"'
-        status: red
+        status: green
+        test_ref: internal/doctor/doctor_test.go::TestSkippedChecksStillAppear
+        red_verified: 2026-12-02
         tags: [doctor, output]
       - id: SC-011-d
         test_ref: "internal/vpn_over_https.tdd.go::SC-011-d"
@@ -474,7 +486,9 @@ requirements:
         when: --json is requested
         then: the object has checks keyed by the seven names and a top-level exit_code
         oracle: 'json has 7 keys under checks and exit_code is an integer'
-        status: red
+        status: green
+        test_ref: internal/doctor/doctor_test.go::TestJSONReportShape
+        red_verified: 2026-12-02
         tags: [doctor, json]
 
   - id: REQ-012
@@ -684,7 +698,9 @@ requirements:
         when: the client routing plan is rendered
         then: it contains a host route for 127.0.0.1 via lo0 and a host route for 203.0.113.10 via 192.168.86.1
         oracle: 'plan contains "127.0.0.1 -interface lo0" and "203.0.113.10 -gateway 192.168.86.1"'
-        status: red
+        status: green
+        test_ref: internal/routing/routing_test.go::TestPlanPinsLoopbackAndEndpoint
+        red_verified: 2026-12-02
         tags: [client, routing]
       - id: SC-016-b
         level: unit
