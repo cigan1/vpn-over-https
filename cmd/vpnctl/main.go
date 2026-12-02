@@ -1,0 +1,198 @@
+// Command vpnctl operates a VPN-over-HTTPS client.
+//
+// It owns the parts that are easy to get wrong: the pf leak-guard ruleset and
+// the DNS snapshot. Privileged orchestration lives in scripts/client-up.sh and
+// scripts/client-down.sh, which call these subcommands.
+package main
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/cigan1/vpn-over-https/internal/dnsstate"
+	"github.com/cigan1/vpn-over-https/internal/leakguard"
+	"github.com/cigan1/vpn-over-https/internal/teardown"
+)
+
+const version = "0.1.0"
+
+func main() {
+	if len(os.Args) < 2 {
+		usage()
+		os.Exit(2)
+	}
+	var err error
+	switch os.Args[1] {
+	case "ruleset":
+		err = cmdRuleset(os.Args[2:])
+	case "dns":
+		err = cmdDNS(os.Args[2:])
+	case "teardown":
+		err = cmdTeardown(os.Args[2:])
+	case "version":
+		fmt.Println(version)
+	case "-h", "--help", "help":
+		usage()
+	default:
+		fmt.Fprintf(os.Stderr, "vpnctl: unknown command %q\n\n", os.Args[1])
+		usage()
+		os.Exit(2)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "vpnctl: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func usage() {
+	fmt.Fprint(os.Stderr, `vpnctl `+version+`
+
+Usage:
+  vpnctl ruleset --iface NAME --endpoint IP [--port N] [--proxy HOST:PORT ...] [--no-ipv6-block]
+  vpnctl dns save --out FILE --service NAME [--service NAME ...]
+  vpnctl dns restore --in FILE
+  vpnctl version
+
+The ruleset is written to stdout for pfctl to load; nothing is applied here.
+`)
+}
+
+func cmdRuleset(args []string) error {
+	fs := flag.NewFlagSet("ruleset", flag.ContinueOnError)
+	iface := fs.String("iface", "", "tunnel interface, e.g. utun4")
+	endpoint := fs.String("endpoint", "", "HTTPS endpoint IPv4 address")
+	port := fs.Int("port", 443, "HTTPS endpoint port")
+	noIPv6 := fs.Bool("no-ipv6-block", false, "do not emit the IPv6 drop rule")
+	var proxies stringList
+	fs.Var(&proxies, "proxy", "extra host:port that must stay reachable (repeatable)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	out, err := leakguard.Render(leakguard.Config{
+		TunnelIface:  *iface,
+		EndpointIP:   *endpoint,
+		EndpointPort: *port,
+		Proxies:      proxies,
+		BlockIPv6:    !*noIPv6,
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Print(out)
+	return nil
+}
+
+func cmdDNS(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("dns needs save or restore")
+	}
+	switch args[0] {
+	case "save":
+		fs := flag.NewFlagSet("dns save", flag.ContinueOnError)
+		out := fs.String("out", "", "snapshot path")
+		var services stringList
+		fs.Var(&services, "service", "network service to snapshot (repeatable)")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if *out == "" || len(services) == 0 {
+			return fmt.Errorf("dns save needs --out and at least one --service")
+		}
+		st, err := dnsstate.Capture(execRunner{}, services)
+		if err != nil {
+			return err
+		}
+		return dnsstate.Save(*out, st)
+	case "restore":
+		fs := flag.NewFlagSet("dns restore", flag.ContinueOnError)
+		in := fs.String("in", "", "snapshot path")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if *in == "" {
+			return fmt.Errorf("dns restore needs --in")
+		}
+		st, err := dnsstate.Load(*in)
+		if err != nil {
+			return err
+		}
+		return dnsstate.Restore(execRunner{}, st)
+	default:
+		return fmt.Errorf("dns %q is not a command", args[0])
+	}
+}
+
+type stringList []string
+
+func (s *stringList) String() string { return strings.Join(*s, ",") }
+func (s *stringList) Set(v string) error {
+	*s = append(*s, v)
+	return nil
+}
+
+// execRunner is the real command runner used by the dns subcommands.
+type execRunner struct{}
+
+func (execRunner) Output(name string, args ...string) (string, error) {
+	out, err := exec.Command(name, args...).CombinedOutput()
+	if err != nil {
+		return string(out), fmt.Errorf("%s: %w", name, err)
+	}
+	return string(out), nil
+}
+
+func cmdTeardown(args []string) error {
+	fs := flag.NewFlagSet("teardown", flag.ContinueOnError)
+	stateDir := fs.String("state", "", "state directory holding dns.json, ipv6.tsv and wstunnel.pid")
+	iface := fs.String("iface", "", "tunnel interface if known")
+	config := fs.String("config", "", "wg-quick config path")
+	endpoint := fs.String("endpoint", "", "pinned endpoint IP")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *stateDir == "" {
+		return fmt.Errorf("teardown needs --state")
+	}
+	in := teardown.Input{
+		Interface:  *iface,
+		ConfigPath: *config,
+		EndpointIP: *endpoint,
+	}
+	if st, err := dnsstate.Load(filepath.Join(*stateDir, "dns.json")); err == nil {
+		for _, svc := range st.Services {
+			in.DNS = append(in.DNS, teardown.DNSState{Service: svc.Name, Servers: svc.Servers})
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(*stateDir, "ipv6.tsv")); err == nil {
+		for _, line := range strings.Split(string(b), "\n") {
+			name, mode, ok := strings.Cut(line, "\t")
+			if ok && name != "" {
+				in.IPv6 = append(in.IPv6, teardown.IPv6State{Service: name, Mode: mode})
+			}
+		}
+	}
+	pidPath := filepath.Join(*stateDir, "wstunnel.pid")
+	in.PidFile = pidPath
+	if b, err := os.ReadFile(pidPath); err == nil {
+		if n, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
+			in.Pid = n
+		}
+	}
+	for _, s := range teardown.Plan(in) {
+		if s.Shell != "" {
+			fmt.Printf("%s || true  # %s\n", s.Shell, s.Why)
+			continue
+		}
+		line := strings.Join(s.Argv, " ")
+		if s.IgnoreFailure {
+			line += " || true"
+		}
+		fmt.Printf("%s  # %s\n", line, s.Why)
+	}
+	return nil
+}

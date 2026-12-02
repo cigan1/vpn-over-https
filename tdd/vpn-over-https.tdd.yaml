@@ -355,7 +355,9 @@ requirements:
         when: the pf ruleset is rendered
         then: it contains pass rules for loopback, the proxy address, the resolver, and a final block
         oracle: 'rules contain "pass quick proto tcp to 10.0.0.5 port 8080" and "pass quick proto udp to 1.1.1.1 port 53" and the last rule is "block drop all"'
-        status: red
+        status: green
+        test_ref: internal/leakguard/leakguard_test.go::TestRulesetPermitsLoopbackTunnelAndEndpoint
+        red_verified: 2026-12-01
         tags: [leakguard, pf]
       - id: SC-009-b
         test_ref: "internal/vpn_over_https.tdd.go::SC-009-b"
@@ -657,7 +659,9 @@ requirements:
         when: the leak guard ruleset is rendered
         then: it carries no ::/0 route and contains an explicit block for outbound IPv6
         oracle: 'rendered does not contain "::/0" in AllowedIPs and contains "block drop quick inet6 all"'
-        status: red
+        status: green
+        test_ref: internal/leakguard/leakguard_test.go::TestIPv6IsBlockedWhenRequested
+        red_verified: 2026-12-01
         tags: [client, ipv6, leakguard]
 
 
@@ -676,6 +680,107 @@ requirements:
         doubles: real tunnel, Tailscale interface absent from the route decision
         status: red
         tags: [management, acceptance]
+
+
+  - id: REQ-018
+    text: "Teardown restores IPv4 unconditionally, including when the tunnel interface cannot be identified, so the host never needs a re-login to recover."
+    priority: P0
+    prd_ref: "§8 R-008, R-010"
+    scenarios:
+      - id: SC-018-a
+        level: unit
+        title: Split routes are removed even with no interface detected
+        given: a teardown input whose interface field is empty because wg show needed root
+        when: the teardown plan is built
+        then: it still contains deletion of the 0.0.0.0/1 and 128.0.0.0/1 routes
+        oracle: 'plan mentions "route -n delete -inet 0.0.0.0/1" and "route -n delete -inet 128.0.0.0/1"'
+        status: green
+        test_ref: internal/teardown/teardown_test.go::TestSplitRoutesAreRemovedWithoutAnInterface
+        red_verified: 2026-12-01
+        tags: [teardown, ipv4]
+      - id: SC-018-b
+        level: unit
+        title: Loopback is repaired when a stale host route points elsewhere
+        given: a teardown input with an endpoint IP
+        when: the plan is built
+        then: it contains a guarded step that restores 127.0.0.1 to lo0
+        oracle: 'plan contains a step whose shell mentions 127.0.0.1 and lo0'
+        status: green
+        test_ref: internal/teardown/teardown_test.go::TestLoopbackIsRepaired
+        red_verified: 2026-12-01
+        tags: [teardown, ipv4]
+      - id: SC-018-c
+        level: unit
+        title: Every captured DNS service is restored
+        given: a snapshot with Wi-Fi on 1.1.1.1 and Tailscale on DHCP
+        when: the plan is built
+        then: it restores 1.1.1.1 on Wi-Fi and Empty on Tailscale
+        oracle: 'plan contains "setdnsservers Wi-Fi 1.1.1.1" and "setdnsservers Tailscale Empty"'
+        status: green
+        test_ref: internal/teardown/teardown_test.go::TestEveryCapturedDNSServiceIsRestored
+        red_verified: 2026-12-01
+        tags: [teardown, dns]
+      - id: SC-018-d
+        level: unit
+        title: IPv6 is restored to its captured mode
+        given: a snapshot where Wi-Fi was automatic
+        when: the plan is built
+        then: it sets Wi-Fi back to automatic IPv6
+        oracle: 'plan contains "networksetup -setv6automatic Wi-Fi"'
+        status: green
+        test_ref: internal/teardown/teardown_test.go::TestIPv6ModesAreRestored
+        red_verified: 2026-12-01
+        tags: [teardown, ipv6]
+      - id: SC-018-e
+        level: unit
+        title: The transport is stopped by pid
+        given: a pidfile pointing at 4242
+        when: the plan is built
+        then: it terminates that pid and removes the pidfile
+        oracle: 'plan contains a step killing 4242'
+        status: green
+        test_ref: internal/teardown/teardown_test.go::TestTransportIsStoppedByPid
+        red_verified: 2026-12-01
+        tags: [teardown, process]
+      - id: SC-018-f
+        level: unit
+        title: Teardown is idempotent
+        given: the same teardown input
+        when: the plan is built twice
+        then: both plans are identical and neither reports an error
+        oracle: 'reflect.DeepEqual(first, second)'
+        status: green
+        test_ref: internal/teardown/teardown_test.go::TestPlanIsIdempotent
+        red_verified: 2026-12-01
+        tags: [teardown, idempotent]
+      - id: SC-018-g
+        level: unit
+        title: Route removal precedes state restoration
+        given: any teardown input with routes and DNS to restore
+        when: the plan is built
+        then: every route deletion appears before the first DNS restore
+        oracle: 'index of 0.0.0.0/1 deletion is less than index of setdnsservers'
+        status: green
+        test_ref: internal/teardown/teardown_test.go::TestRouteRemovalPrecedesStateRestoration
+        red_verified: 2026-12-01
+        tags: [teardown, ordering]
+
+  - id: REQ-019
+    text: "Bringing the tunnel up rolls back completely when verification fails, leaving the host exactly as it was found."
+    priority: P0
+    prd_ref: "§10 Rollback trigger"
+    scenarios:
+      - id: SC-019-a
+        level: unit
+        title: A failed egress check produces a full teardown plan
+        given: an up attempt whose observed egress is the ISP address
+        when: the failure is handled
+        then: the returned plan equals the normal teardown plan
+        oracle: 'rollback plan contains route deletion, DNS restore and transport stop'
+        status: green
+        test_ref: internal/teardown/teardown_test.go::TestRollbackPlanIsTheTeardownPlan
+        red_verified: 2026-12-01
+        tags: [rollback, ipv4]
 
 open_questions:
   - id: OQ-001
