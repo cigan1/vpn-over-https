@@ -6,6 +6,8 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -17,6 +19,7 @@ import (
 
 	"github.com/cigan1/vpn-over-https/internal/dnsstate"
 	"github.com/cigan1/vpn-over-https/internal/leakguard"
+	"github.com/cigan1/vpn-over-https/internal/status"
 	"github.com/cigan1/vpn-over-https/internal/teardown"
 	"github.com/cigan1/vpn-over-https/internal/wgstat"
 )
@@ -36,6 +39,8 @@ func main() {
 		err = cmdDNS(os.Args[2:])
 	case "teardown":
 		err = cmdTeardown(os.Args[2:])
+	case "status":
+		err = cmdStatus(os.Args[2:])
 	case "wgstat":
 		err = cmdWgstat(os.Args[2:])
 	case "version":
@@ -250,5 +255,33 @@ func cmdWgstat(args []string) error {
 		return err
 	}
 	fmt.Printf("received=%d sent=%d handshake=%d\n", rx, tx, ts)
+	return nil
+}
+
+func cmdStatus(args []string) error {
+	fs := flag.NewFlagSet("status", flag.ContinueOnError)
+	out := fs.String("out", "", "write the snapshot here instead of stdout")
+	stateDir := fs.String("state", "", "directory for samples and marks")
+	expected := fs.String("expected-egress", "104.131.180.113", "the address traffic should leave through")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *stateDir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return err
+		}
+		*stateDir = filepath.Join(home, "Library", "Application Support", "VPNWidget")
+	}
+	c := &status.Collector{StateDir: *stateDir, ExpectedEgress: *expected}
+	snap := c.Collect(context.Background())
+	if *out == "" {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(snap)
+	}
+	if err := status.WriteAtomically(*out, snap); err != nil {
+		return err
+	}
 	return nil
 }

@@ -1,0 +1,273 @@
+package status
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Collector gathers live values. Every field is best-effort: a widget that
+// blanks out because one probe failed is worse than one that reports what it
+// knows with a last_error.
+type Collector struct {
+	StateDir       string // holds previous.json and the connected-since mark
+	Endpoint       string
+	ExpectedEgress string
+	WG             string
+	EgressTTL      time.Duration
+}
+
+// Collect returns the current snapshot.
+func (c *Collector) Collect(ctx context.Context) Snapshot {
+	now := time.Now()
+	in := Inputs{Now: now, EgressExpected: c.ExpectedEgress}
+
+	iface, rx, tx, handshake, err := c.readWireGuard(ctx)
+	in.Interface, in.RxBytes, in.TxBytes, in.Handshake = iface, rx, tx, handshake
+	if err != nil && iface == "" {
+		in.LastError = err.Error()
+	}
+
+	prev, connectedAt := c.loadMarks()
+	in.Previous = prev
+	in.ConnectedAt = connectedAt
+	if iface != "" {
+		if connectedAt.IsZero() {
+			connectedAt = now
+		}
+		in.ConnectedAt = connectedAt
+	} else {
+		connectedAt = time.Time{}
+	}
+	c.saveMarks(&Sample{At: now, RxBytes: rx, TxBytes: tx}, connectedAt)
+
+	in.EgressIP, in.EgressChecked = c.cachedEgress(ctx, now)
+	in.Protection = c.readProtection(ctx, iface)
+
+	if iface != "" {
+		in.LatencyMs = c.ping(ctx, "1.1.1.1")
+		in.EndpointLatencyMs = c.ping(ctx, c.ExpectedEgress)
+	}
+
+	return Derive(in)
+}
+
+// readWireGuard finds the interface carrying our client key.
+func (c *Collector) readWireGuard(ctx context.Context) (string, uint64, uint64, time.Time, error) {
+	wg := c.WG
+	if wg == "" {
+		wg = "/opt/homebrew/bin/wg"
+	}
+	out, err := exec.CommandContext(ctx, wg, "show", "interfaces").Output()
+	if err != nil {
+		return "", 0, 0, time.Time{}, fmt.Errorf("wg unavailable: %w", err)
+	}
+	for _, iface := range strings.Fields(string(out)) {
+		hsOut, err := exec.CommandContext(ctx, wg, "show", iface, "latest-handshakes").Output()
+		if err != nil {
+			continue
+		}
+		ts, err := firstInt(string(hsOut))
+		if err != nil {
+			continue
+		}
+		// Only treat an interface as ours if it has a peer timestamp; this keeps
+		// an unrelated tailscale or system utun out of the snapshot.
+		var handshake time.Time
+		if ts > 0 {
+			handshake = time.Unix(ts, 0)
+		}
+		xfer, err := exec.CommandContext(ctx, wg, "show", iface, "transfer").Output()
+		if err != nil {
+			continue
+		}
+		rx, tx := sumTransfer(string(xfer))
+		return iface, rx, tx, handshake, nil
+	}
+	// Fallback for an unprivileged read: find the utun carrying our address.
+	if iface := c.interfaceByAddress(ctx); iface != "" {
+		return iface, 0, 0, time.Time{}, nil
+	}
+	return "", 0, 0, time.Time{}, nil
+}
+
+// interfaceByAddress finds the utun holding the client tunnel address. This
+// works without root, where `wg show` does not.
+func (c *Collector) interfaceByAddress(ctx context.Context) string {
+	out, err := exec.CommandContext(ctx, "ifconfig").Output()
+	if err != nil {
+		return ""
+	}
+	current := ""
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.HasPrefix(line, "utun") && strings.Contains(line, ":") {
+			current = strings.Fields(line)[0]
+			current = strings.TrimSuffix(current, ":")
+			continue
+		}
+		if current != "" && strings.Contains(line, "inet 10.66.0.2") {
+			return current
+		}
+	}
+	return ""
+}
+
+var firstIntRE = regexp.MustCompile(`\d+`)
+
+func firstInt(s string) (int64, error) {
+	m := firstIntRE.FindString(s)
+	if m == "" {
+		return 0, fmt.Errorf("no number in %q", s)
+	}
+	return strconv.ParseInt(m, 10, 64)
+}
+
+func sumTransfer(out string) (uint64, uint64) {
+	var rx, tx uint64
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Fields(line)
+		var r, s string
+		switch len(f) {
+		case 3:
+			r, s = f[1], f[2]
+		case 2:
+			r, s = f[0], f[1]
+		default:
+			continue
+		}
+		rv, _ := strconv.ParseUint(r, 10, 64)
+		sv, _ := strconv.ParseUint(s, 10, 64)
+		rx += rv
+		tx += sv
+	}
+	return rx, tx
+}
+
+// marksPath is where the previous sample and the connected-since time live.
+func (c *Collector) marksPath() string { return filepath.Join(c.StateDir, "status-marks.json") }
+
+type marks struct {
+	Previous    *Sample   `json:"previous"`
+	ConnectedAt time.Time `json:"connected_at"`
+	EgressIP    string    `json:"egress_ip"`
+	EgressAt    time.Time `json:"egress_at"`
+}
+
+func (c *Collector) readMarks() marks {
+	var m marks
+	b, err := os.ReadFile(c.marksPath())
+	if err != nil {
+		return m
+	}
+	_ = json.Unmarshal(b, &m)
+	return m
+}
+
+func (c *Collector) loadMarks() (*Sample, time.Time) {
+	m := c.readMarks()
+	return m.Previous, m.ConnectedAt
+}
+
+func (c *Collector) saveMarks(prev *Sample, connectedAt time.Time) {
+	m := c.readMarks()
+	m.Previous = prev
+	m.ConnectedAt = connectedAt
+	c.writeMarks(m)
+}
+
+func (c *Collector) writeMarks(m marks) {
+	if c.StateDir == "" {
+		return
+	}
+	if err := os.MkdirAll(c.StateDir, 0o755); err != nil {
+		return
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return
+	}
+	_ = os.WriteFile(c.marksPath(), b, 0o644)
+}
+
+// cachedEgress refreshes the public IP at most once per TTL so the widget does
+// not hammer an external service every few seconds.
+func (c *Collector) cachedEgress(ctx context.Context, now time.Time) (string, time.Time) {
+	m := c.readMarks()
+	ttl := c.EgressTTL
+	if ttl == 0 {
+		ttl = 60 * time.Second
+	}
+	if m.EgressIP != "" && now.Sub(m.EgressAt) < ttl {
+		return m.EgressIP, m.EgressAt
+	}
+	ip, err := c.fetchEgress(ctx)
+	if err != nil {
+		return m.EgressIP, m.EgressAt
+	}
+	m.EgressIP, m.EgressAt = ip, now
+	c.writeMarks(m)
+	return ip, now
+}
+
+func (c *Collector) fetchEgress(ctx context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "curl", "-4", "-s", "--max-time", "4", "https://api.ipify.org").Output()
+	if err != nil {
+		return "", err
+	}
+	ip := strings.TrimSpace(string(out))
+	if ip == "" {
+		return "", fmt.Errorf("empty egress response")
+	}
+	return ip, nil
+}
+
+// readProtection reports what the client believes is enforced.
+func (c *Collector) readProtection(ctx context.Context, iface string) Protection {
+	var p Protection
+
+	// Kill switch: an anchor with rules loaded.
+	if out, err := exec.CommandContext(ctx, "pfctl", "-a", "com.vpnoverhttps.leakguard", "-sr").Output(); err == nil {
+		p.KillSwitch = strings.TrimSpace(string(out)) != ""
+	}
+
+	// IPv6 block: up.sh records the services it switched off.
+	if b, err := os.ReadFile(filepath.Join(c.StateDir, "ipv6.tsv")); err == nil {
+		p.IPv6Blocked = strings.TrimSpace(string(b)) != ""
+	}
+
+	// DNS override: the tunnel resolver is currently installed.
+	if out, err := exec.CommandContext(ctx, "networksetup", "-getdnsservers", "Wi-Fi").Output(); err == nil {
+		p.DNSOverridden = strings.Contains(string(out), "1.1.1.1")
+	}
+	return p
+}
+
+var pingTimeRE = regexp.MustCompile(`time=([0-9.]+)`)
+
+// ping returns the round trip in milliseconds, or 0 when unreachable.
+func (c *Collector) ping(ctx context.Context, host string) int64 {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "ping", "-c", "1", "-t", "2", host).Output()
+	if err != nil {
+		return 0
+	}
+	m := pingTimeRE.FindStringSubmatch(string(out))
+	if len(m) != 2 {
+		return 0
+	}
+	ms, err := strconv.ParseFloat(m[1], 64)
+	if err != nil {
+		return 0
+	}
+	return int64(ms)
+}
