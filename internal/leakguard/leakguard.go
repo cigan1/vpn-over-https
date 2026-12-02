@@ -23,6 +23,10 @@ type Config struct {
 	// BlockIPv6 drops all IPv6 egress. The reference gateway has no IPv6
 	// path, so carrying ::/0 blackholes it and omitting it leaks it.
 	BlockIPv6 bool
+	// Resolvers are hostnames' lifeline. When DNS is pinned to the physical
+	// gateway it leaves directly, so a guard that blocks everything except the
+	// tunnel also blocks name resolution and takes the network down with it.
+	Resolvers []string
 	// AllowLAN keeps local subnets and link-local reachable. Without it a kill
 	// switch silently breaks printers, AirDrop and SSH to a machine on the same
 	// network, which users read as the network being broken.
@@ -56,6 +60,12 @@ func Render(c Config) (string, error) {
 
 	b.WriteString("# Everything routed into the tunnel is allowed.\n")
 	fmt.Fprintf(&b, "pass out quick on %s all\n", c.TunnelIface)
+
+	for _, r := range sortedCopy(c.Resolvers) {
+		b.WriteString("# Name resolution must survive the guard.\n")
+		fmt.Fprintf(&b, "pass out quick inet proto udp to %s port 53\n", r)
+		fmt.Fprintf(&b, "pass out quick inet proto tcp to %s port 53\n", r)
+	}
 
 	if c.AllowLAN {
 		b.WriteString("# Local networks are not an internet leak; keep them working.\n")

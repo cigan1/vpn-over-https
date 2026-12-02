@@ -137,3 +137,29 @@ func write(t *testing.T, path, body string) {
 		t.Fatalf("write: %v", err)
 	}
 }
+
+// DNS is pinned to the gateway, so it leaves directly. A guard that blocks
+// everything outside the tunnel would block the resolvers and take name
+// resolution down with it.
+func TestResolversArePermitted(t *testing.T) {
+	out, err := Render(Config{
+		TunnelIface: "utun11",
+		EndpointIP:  "203.0.113.10",
+		Resolvers:   []string{"8.8.8.8", "1.1.1.1"},
+	})
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	for _, want := range []string{
+		"pass out quick inet proto udp to 1.1.1.1 port 53",
+		"pass out quick inet proto tcp to 1.1.1.1 port 53",
+		"pass out quick inet proto udp to 8.8.8.8 port 53",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing resolver rule %q\n%s", want, out)
+		}
+	}
+	if strings.Index(out, "to 1.1.1.1 port 53") > strings.Index(out, "block drop out quick all") {
+		t.Error("resolver rule must precede the terminal block")
+	}
+}

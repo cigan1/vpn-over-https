@@ -194,7 +194,12 @@ fi
 # so it is verified immediately: if egress does not survive, the guard is
 # flushed before this script reports success.
 if [ "${KILL_SWITCH:-1}" = "1" ]; then
-  if "$VPNCTL" leakguard enable --iface "$IFACE" --endpoint "$EXPECTED_IP" --state "$STATE_DIR"; then
+  resolver_args=""
+  for ns in $(scutil --dns 2>/dev/null | sed -n 's/.*nameserver\[[0-9]*\] : //p' |
+              grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | sort -u); do
+    resolver_args="$resolver_args --resolver $ns"
+  done
+  if "$VPNCTL" leakguard enable --iface "$IFACE" --endpoint "$EXPECTED_IP" --state "$STATE_DIR" $resolver_args; then
     sleep 1
     # Verify with a direct probe and retry: this network drops the occasional
     # connection for ten seconds, and flushing a working guard over a transient
