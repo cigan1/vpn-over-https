@@ -27,8 +27,20 @@ WG=/opt/homebrew/bin/wg
 WG_QUICK=/opt/homebrew/bin/wg-quick
 WSTUNNEL=/opt/homebrew/bin/wstunnel
 VPNCTL="$VPN_DIR/bin/vpnctl"
+ROUTE="${ROUTE:-/sbin/route}"
+
 
 die() { echo "error: $*" >&2; exit 1; }
+
+# pin_endpoint GATEWAY IP routes IP through GATEWAY, the physical gateway this
+# run captured before the default route moved. A route that is already right
+# is left alone: deleting it drops wstunnel's live connection.
+pin_endpoint() {
+  cur=$("$ROUTE" -n get "$2" 2>/dev/null | awk '/gateway:/{print $2}')
+  [ "$cur" = "$1" ] && return 0
+  "$ROUTE" -n delete -inet "$2" 2>/dev/null || true
+  "$ROUTE" -n add -inet "$2" -gateway "$1"
+}
 
 need_root() {
   [ "$(id -u)" -eq 0 ] || die "run with sudo"

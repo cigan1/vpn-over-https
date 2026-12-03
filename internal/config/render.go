@@ -35,7 +35,7 @@ func (c Config) RenderServerWireGuard(privateKey string) string {
 //
 // There is deliberately no DNS line: wg-quick applies DNS during `up`, before
 // the handshake can carry a packet, and macOS caches the resulting failures.
-func (c Config) RenderClientProfile(peer Peer, privateKey, serverPublicKey, capturedGateway string) string {
+func (c Config) RenderClientProfile(peer Peer, privateKey, serverPublicKey string) string {
 	var b strings.Builder
 	b.WriteString("[Interface]\n")
 	fmt.Fprintf(&b, "PrivateKey = %s\n", privateKey)
