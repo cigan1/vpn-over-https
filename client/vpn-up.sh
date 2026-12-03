@@ -78,11 +78,16 @@ for ns in $(scutil --dns 2>/dev/null | sed -n 's/.*nameserver\[[0-9]*\] : //p' |
   printf '%s\n' "$ns" >> "$STATE_DIR/dnsroutes"
 done
 
-# Pin the endpoint to the physical gateway before the transport starts.
-# PostUp pins it again during wg-quick up, but by then wstunnel may already be
-# mid-connection and that route change kills it - observed as a ten second
-# timeout followed by a retry.
-/sbin/route -n add -inet "$EXPECTED_IP" -gateway "$GW" 2>/dev/null || true
+# Pin the endpoint to the physical gateway before the transport starts, so
+# wstunnel's connection never depends on a route change made mid-handshake.
+pin_endpoint "$GW" "$EXPECTED_IP" >/dev/null 2>&1 || true
+
+# Older profiles re-pinned the endpoint in PostUp from /tmp/vpn-gw. Nothing
+# writes that file, so it holds whatever gateway an earlier network had.
+if grep -q '/tmp/vpn-gw' "$CONF" 2>/dev/null; then
+  echo "warning: $CONF reads the gateway from /tmp/vpn-gw; remove the endpoint" >&2
+  echo "         route from its PostUp line (see client/macbook.conf.example)" >&2
+fi
 
 # --- 3. transport ----------------------------------------------------------
 # A previous run can leave a transport behind, and the new one then dies with
@@ -135,6 +140,8 @@ fi
 
 # --- 4. wireguard ----------------------------------------------------------
 "$WG_QUICK" up "$CONF" || { teardown_now; die "wg-quick up failed"; }
+# Check the endpoint route after PostUp has run and repair it if a hook moved it.
+pin_endpoint "$GW" "$EXPECTED_IP" || { teardown_now; die "could not pin $EXPECTED_IP to $GW"; }
 
 IFACE=$(vpn_iface) || { teardown_now; die "tunnel interface not found"; }
 echo "tunnel interface: $IFACE"

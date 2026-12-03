@@ -6,15 +6,17 @@
 # clients long after the tunnel is healthy. The client scripts point the resolver
 # at the tunnel once traffic is proven and flush the cache.
 #
-# Replace <client-private-key>, <server-public-key>, <server-ip> and
-# <captured-gateway>. The client scripts write <captured-gateway> to /tmp/vpn-gw
-# before the default route changes, so PostUp can pin the endpoint.
+# Replace <client-private-key>, <server-public-key> and <server-ip>.
+#
+# PostUp only re-points loopback at lo0. vpn-up.sh routes <server-ip> through
+# the gateway it captured before the default route moved, and checks that route
+# again once wg-quick has run.
 
 [Interface]
 PrivateKey = <client-private-key>
 Address = 10.66.0.2/32
 MTU = 1280
-PostUp = /sbin/route -n delete -inet 127.0.0.1 2>/dev/null || true; /sbin/route -n add -inet 127.0.0.1 -interface lo0; /sbin/route -n delete -inet <server-ip> 2>/dev/null || true; /sbin/route -n add -inet <server-ip> -gateway "$(cat /tmp/vpn-gw)"
+PostUp = /sbin/route -n delete -inet 127.0.0.1 2>/dev/null || true; /sbin/route -n add -inet 127.0.0.1 -interface lo0
 PostDown = /sbin/route -n delete -inet 127.0.0.1 2>/dev/null || true; /sbin/route -n delete -inet <server-ip> 2>/dev/null || true
 
 [Peer]

@@ -498,7 +498,7 @@ func cmdPeer(args []string) error {
 		if err != nil {
 			return err
 		}
-		profile := c.RenderClientProfile(peer, priv, "(server public key)", "$(cat /tmp/vpn-gw)")
+		profile := c.RenderClientProfile(peer, priv, "(server public key)")
 		path := filepath.Join(*outDir, name+".conf")
 		if err := config.WriteProfile(path, profile); err != nil {
 			return err

@@ -951,6 +951,48 @@ requirements:
         red_verified: 2026-12-02
         tags: [teardown, quoting]
 
+  - id: REQ-023
+    text: "After WireGuard comes up, the server address is routed through the physical gateway this run captured, never one read from a stale or world-writable file."
+    priority: P0
+    prd_ref: "§8 R-008"
+    scenarios:
+      - id: SC-023-a
+        level: integration
+        title: A stale gateway on the endpoint route is replaced
+        given: the endpoint route points at 10.165.192.1, a gateway from an earlier network
+        when: pin_endpoint runs with the gateway captured this run, 192.168.86.1
+        then: the endpoint route is re-added through 192.168.86.1
+        oracle: 'route calls include "add -inet 203.0.113.10 -gateway 192.168.86.1"'
+        doubles: route(8) replaced by a script that logs its arguments
+        status: green
+        test_ref: internal/compliance/endpoint_pin_test.go::TestPinEndpointReplacesAStaleGateway
+        red_verified: 2026-12-03
+        tags: [client, routing]
+      - id: SC-023-b
+        level: integration
+        title: A correct endpoint route is left alone
+        given: the endpoint route already points at the captured gateway
+        when: pin_endpoint runs
+        then: no route is deleted or added, so the live transport connection survives
+        oracle: 'route call log is empty'
+        doubles: route(8) replaced by a script that logs its arguments
+        status: green
+        test_ref: internal/compliance/endpoint_pin_test.go::TestPinEndpointLeavesACorrectRouteAlone
+        negative: true
+        tags: [client, routing]
+      - id: SC-023-c
+        level: unit
+        title: No shipped file reads the gateway from /tmp
+        given: the tracked repository files outside docs, tdd and the changelog
+        when: they are searched for /tmp/vpn-gw
+        then: no file matches
+        oracle: 'git grep -l "cat /tmp/vpn-gw" returns no paths'
+        status: green
+        test_ref: internal/compliance/endpoint_pin_test.go::TestNothingReadsTheGatewayFromTmp
+        red_verified: 2026-12-03
+        negative: true
+        tags: [client, security]
+
 open_questions:
   - id: OQ-001
     text: The PRD does not state the maximum retry count before the loop reports failed; A-008 gives a schedule but no terminal attempt count. The artifact assumes 8 attempts before reporting failed and continuing at 300 second intervals.

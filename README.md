@@ -141,9 +141,8 @@ documents — note the absence of `DNS`:
 ```ini
 [Interface]
 Address = 10.66.0.2/32
-DNS = 1.1.1.1
 MTU = 1280
-PostUp = /sbin/route -n delete -inet 127.0.0.1 2>/dev/null || true; /sbin/route -n add -inet 127.0.0.1 -interface lo0; /sbin/route -n add -inet <server-ip> -gateway <captured-gateway>
+PostUp = /sbin/route -n delete -inet 127.0.0.1 2>/dev/null || true; /sbin/route -n add -inet 127.0.0.1 -interface lo0
 
 [Peer]
 PublicKey = <server public key>

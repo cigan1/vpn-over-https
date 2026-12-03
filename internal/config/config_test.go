@@ -164,7 +164,7 @@ func TestClientProfileCarriesNoDNS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := c.RenderClientProfile(p, "privA", "serverPub", "192.0.2.1")
+	out := c.RenderClientProfile(p, "privA", "serverPub")
 	if strings.Contains(out, "DNS") {
 		t.Errorf("profile sets DNS, which wg-quick applies before the tunnel is usable:\n%s", out)
 	}
