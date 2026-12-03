@@ -27,6 +27,17 @@ func ScriptPath(name string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("lifecycle: cannot locate the binary: %w", err)
 	}
+	return scriptNextTo(exe, name)
+}
+
+// scriptNextTo finds name one level above the directory holding exe. A symlink
+// such as /usr/local/bin/vpnctl is resolved first; on macOS os.Executable
+// returns the path the binary was started by, which would put the lookup in
+// /usr/local.
+func scriptNextTo(exe, name string) (string, error) {
+	if real, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = real
+	}
 	candidate := filepath.Clean(filepath.Join(filepath.Dir(exe), "..", name))
 	if st, err := os.Stat(candidate); err == nil && !st.IsDir() {
 		return candidate, nil

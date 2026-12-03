@@ -1,12 +1,17 @@
 # vpn-over-https
 
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/cigan1/vpn-over-https/badge)](https://scorecard.dev/viewer/?uri=github.com/cigan1/vpn-over-https)
+[![PR validation](https://github.com/cigan1/vpn-over-https/actions/workflows/pr-validation.yml/badge.svg?branch=main)](https://github.com/cigan1/vpn-over-https/actions/workflows/pr-validation.yml)
+[![Release](https://img.shields.io/github/v/release/cigan1/vpn-over-https)](https://github.com/cigan1/vpn-over-https/releases)
+[![License](https://img.shields.io/github/license/cigan1/vpn-over-https)](LICENSE)
+
 This project is a self-hosted VPN built for operators who have a Linux host and a Mac. Its
 wire traffic is ordinary HTTPS on port 443. It exists to solve one problem: working from a network that
 allows only HTTPS through a TLS-inspecting proxy and blocks VPN products by category.
 
-**Status: working, pre-release.** The server stack and a manual macOS client are verified
-end to end. The `vpnctl` CLI, the kill switch and the open-source release files are in
-progress — see [Status](#status).
+This is v0.1.0, a pre-release. The server stack and the macOS client scripts are
+verified end to end on a real Mac, and `vpnctl up`/`down` run those same scripts. The pf leak guard exists but is off by default
+because it is not yet reliable. See [Status](#status).
 
 | | |
 |---|---|
@@ -123,7 +128,19 @@ mkdir -p ~/.vpn-over-https
 cp config.example ~/.vpn-over-https/config
 $EDITOR ~/.vpn-over-https/config   # ENDPOINT_DOMAIN and EXPECTED_IP
 chmod 600 ~/.vpn-over-https/config
+
+# Client scripts and the CLI, from a checkout of this repository.
+cp client/lib.sh client/vpn-up.sh client/vpn-down.sh ~/.vpn-over-https/
+mkdir -p ~/.vpn-over-https/bin
+go build -o ~/.vpn-over-https/bin/vpnctl ./cmd/vpnctl
+
+# So that `sudo vpnctl` works. sudo does not search directories you add to PATH.
+sudo ln -sf ~/.vpn-over-https/bin/vpnctl /usr/local/bin/vpnctl
 ```
+
+The client also expects these files in `~/.vpn-over-https`: `macbook.conf` (the
+WireGuard profile below), `macbook.key` (its private key, one line), and `secret` (the
+tunnel path secret the server installer printed). Make each `chmod 600`.
 
 Create the peer on the server, then write a profile whose `Endpoint` is `127.0.0.1:51820`
 and run the client beside it:
@@ -152,8 +169,9 @@ PersistentKeepalive = 25
 ```
 
 `AllowedIPs` carries **IPv4 only**. The reference host has no IPv6 path, so `::/0` would
-blackhole IPv6, and omitting it without a block would leak IPv6 outside the tunnel. The
-kill switch will close that gap; until it exists, do not rely on this for IPv6 privacy.
+blackhole IPv6, and omitting it without a block would leak IPv6 outside the tunnel.
+`vpn-up.sh` switches IPv6 off on every network service while the tunnel is up and restores
+each service's setting afterwards.
 
 ## Security notes
 
@@ -175,14 +193,14 @@ kill switch will close that gap; until it exists, do not rely on this for IPv6 p
 | ACME over `tls-alpn-01` with port 80 closed | Working, verified |
 | Probe resistance (`404` on the secret path) | Working, verified |
 | Full-tunnel IPv4 egress from macOS | Working, verified |
-| `vpnctl` CLI (Go) | `ruleset`, `dns save/restore`, `teardown`, `version` — tested |
+| `vpnctl` CLI (Go) | `up`, `down`, `status`, `peer`, `render`, `dns`, `teardown`, `leakguard`, `ruleset`, `wgstat`, `version`; unit tested |
 | DNS snapshot and exact restore | Implemented and tested |
 | Teardown that cannot strand the host | Implemented, unit tested, mutation checked |
-| IPv6 leak | Blocked by pf rule and by disabling IPv6 per service while up |
+| IPv6 leak | Blocked by disabling IPv6 per service while up (and by pf when the guard is armed) |
 | pf leak guard | **Off by default and experimental.** The ruleset is generated and tested, but arming it has failed repeatedly under a live tunnel; `KILL_SWITCH=1` opts in |
 | DNS and IPv6 restored exactly, verified by read-back | Working, verified on a real Mac |
 | macOS menu bar widget | Working — lives only while the tunnel is up |
-| Community files, CI, Scorecard | `LICENSE`, `MAINTAINERS.md` |
+| Community files, CI, Scorecard | All present; CI, CodeQL and Scorecard run on every change to `main` |
 
 ## One command
 
@@ -192,7 +210,8 @@ sudo vpnctl down    # disconnect and restore the host
 vpnctl status       # state, throughput, egress, guards
 ```
 
-Run from `~/.vpn-over-https/bin/vpnctl`, or with `VPN_DIR` set when the scripts
+`vpnctl` finds the scripts one directory above its real location, so the
+`/usr/local/bin` symlink from the install step works. Set `VPN_DIR` when the scripts
 live elsewhere. `up` and `down` are the same code paths the shell scripts run;
 `vpnctl` dispatches to them so there is one surface to remember.
 
