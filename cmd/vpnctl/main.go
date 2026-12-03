@@ -8,6 +8,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -20,6 +21,7 @@ import (
 	"github.com/cigan1/vpn-over-https/internal/config"
 	"github.com/cigan1/vpn-over-https/internal/dnsstate"
 	"github.com/cigan1/vpn-over-https/internal/leakguard"
+	"github.com/cigan1/vpn-over-https/internal/lifecycle"
 	"github.com/cigan1/vpn-over-https/internal/status"
 	"github.com/cigan1/vpn-over-https/internal/teardown"
 	"github.com/cigan1/vpn-over-https/internal/wgstat"
@@ -44,6 +46,10 @@ func main() {
 		err = cmdStatus(os.Args[2:])
 	case "leakguard":
 		err = cmdLeakguard(os.Args[2:])
+	case "up":
+		err = runLifecycleScript("vpn-up.sh", "up")
+	case "down":
+		err = runLifecycleScript("vpn-down.sh", "down")
 	case "peer":
 		err = cmdPeer(os.Args[2:])
 	case "render":
@@ -69,6 +75,7 @@ func usage() {
 	fmt.Fprint(os.Stderr, `vpnctl `+version+`
 
 Usage:
+  vpnctl up | down                  connect and disconnect (needs sudo)
   vpnctl status [--out FILE] [--state DIR] [--expected-egress IP]
   vpnctl peer add NAME [--config PATH] [--out DIR] [--domain D --path-secret S] [--rotate]
   vpnctl peer list [--config PATH]
@@ -426,6 +433,29 @@ func loadOrInit(path, domain, secret string) (config.Config, error) {
 	c = config.Default()
 	c.Domain, c.PathSecret = domain, secret
 	return c, nil
+}
+
+// runLifecycleScript runs vpn-up.sh or vpn-down.sh so the operator has one
+// command surface. The scripts keep the privileged work; this only dispatches.
+func runLifecycleScript(script, action string) error {
+	if err := lifecycle.RequireRoot(action, os.Geteuid()); err != nil {
+		return err
+	}
+	path, err := lifecycle.ScriptPath(script)
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(path)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			// Preserve the script's exit code: callers branch on it.
+			os.Exit(exit.ExitCode())
+		}
+		return err
+	}
+	return nil
 }
 
 func cmdPeer(args []string) error {

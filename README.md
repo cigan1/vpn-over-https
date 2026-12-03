@@ -185,6 +185,18 @@ kill switch will close that gap; until it exists, do not rely on this for IPv6 p
 | macOS menu bar widget | Working — lives only while the tunnel is up |
 | Community files, CI, Scorecard | `LICENSE`, `MAINTAINERS.md` |
 
+## One command
+
+```sh
+sudo vpnctl up      # connect: transport, WireGuard, DNS, egress check
+sudo vpnctl down    # disconnect and restore the host
+vpnctl status       # state, throughput, egress, guards
+```
+
+Run from `~/.vpn-over-https/bin/vpnctl`, or with `VPN_DIR` set when the scripts
+live elsewhere. `up` and `down` are the same code paths the shell scripts run;
+`vpnctl` dispatches to them so there is one surface to remember.
+
 ## Managing peers
 
 Peers live in a config file, not in hand-edited WireGuard text:
