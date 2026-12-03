@@ -1,24 +1,24 @@
 ---
 spec: spec-clarifier/v1
 feature: vpn-over-https
-title: VPN over HTTPS gateway on mx1
+title: VPN over HTTPS gateway
 status: complete
 prompt: inline
 prompt_sha256: 6a8c8869bd7ba81229af5399ff42f89065bcf82af781b645c19a45946c596555
 created: 2026-12-01
 ---
 
-# PRD: VPN over HTTPS gateway on mx1
+# PRD: VPN over HTTPS gateway
 
-## 0. Source prompt
+## 0. Source
 
-> I'd like to write a capability that would allow me VPN over https. I happy to use or reuse an opensource if something already exists. I have a server at mx1 you can ssh to it if needed, I would like to use it as a GW. I would like to be able to configure my own domain for the VPN endpoint that would run on mx1 and I would like to be able to route my mac's traffic via it. The project will be opensouce @open-source-release use @architect and @sentinel to help design it, confirm your understanding using @spec-clarifier
+The maintainer's request: run a VPN over HTTPS through a host they already own, on their own domain, and route a Mac's traffic through it. Published as open source.
 
 ## 1. Problem
 
 There is no way to get a trustworthy internet egress from a network that allows only HTTPS, terminates TLS at an inspecting appliance, and blocks VPN products by category. Today the options are: work unencrypted on a guest network, use a commercial VPN that the appliance blocks, or use an SSH SOCKS proxy that most applications ignore.
 
-The cost is concrete. A full working day at a client site or hotel either runs without a trusted egress, or does not happen at all. `mx1` is already paid for, already has a valid certificate, and already has ports 80 and 443 free; nothing uses them. The missing piece is software, not infrastructure.
+The cost is concrete. A full working day at a client site or hotel either runs without a trusted egress, or does not happen at all. The gateway host is already paid for, already has a valid certificate, and already has ports 80 and 443 free; nothing uses them. The missing piece is software, not infrastructure.
 
 The filtering reality was established directly, not assumed: the appliance re-signs TLS with a corporate CA, so any tunnel that pins a certificate fails, and any endpoint it can classify as a VPN is blocked. A brand new domain that serves nothing is itself a classification signal.
 
@@ -31,17 +31,17 @@ The filtering reality was established directly, not assumed: the appliance re-si
 
 ## 3. Outcome and success metric
 
-- **Outcome this moves:** A Mac on a filtered network reaches the public internet through `mx1`, with a trusted exit IP and no traffic leaving outside the tunnel.
+- **Outcome this moves:** A Mac on a filtered network reaches the public internet through the gateway host, with a trusted exit IP and no traffic leaving outside the tunnel.
 - **Primary KPI:** Tunnel establishment success rate. Definition: `vpnctl doctor --json` reports `checks.connect.state == "connected"` within 15 seconds, on a network where a direct UDP path is unavailable.
 - **Baseline:** The capability does not exist; zero attempts and zero successes as of 2026-12-01.
 - **Target:** 9 of 10 consecutive connect attempts succeed from the corporate network by 2026-12-31.
-- **Guardrail metrics:** Inbound mail delivery on `mx1` continues with zero new postfix errors, measured by `vpnctl preflight --verify` against a captured baseline; and non-tunneled latency does not exceed 1.5x the pre-install RTT to `1.1.1.1`.
+- **Guardrail metrics:** Inbound mail delivery on the gateway host continues with zero new postfix errors, measured by `vpnctl preflight --verify` against a captured baseline; and non-tunneled latency does not exceed 1.5x the pre-install RTT to `1.1.1.1`.
 
 ## 4. Goals and non-goals
 
 **Goals**
 
-1. A Mac on a TLS-inspecting network reaches the internet through `mx1` over TLS on port 443, using only the corporate proxy's CONNECT where one exists.
+1. A Mac on a TLS-inspecting network reaches the internet through the gateway host over TLS on port 443, using only the corporate proxy's CONNECT where one exists.
 2. `vpn.example.com` is a normal-looking HTTPS host: valid certificate, a real page at `/`, and a tunnel upgrade path that returns the same page to an unauthorised probe.
 3. The operator can add a device, revoke a device, and confirm the tunnel works, using one CLI on the server and one on the Mac.
 4. The repository is publishable as open source under Apache-2.0 with passing PR checks on the day it goes public.
@@ -51,15 +51,15 @@ The filtering reality was established directly, not assumed: the appliance re-si
 
 1. No iOS or Android clients: the stated requirement is the Mac, and a second platform doubles the client matrix.
 2. No web UI and no user management: configuration is files and CLI verbs, and there are no accounts to manage.
-3. No site-to-site or LAN access: the tunnel provides internet egress only, not reachability into `mx1`'s Docker services or a home network.
-4. No split tunnelling: every packet leaves through `mx1`, with no per-app or per-subnet bypass.
+3. No site-to-site or LAN access: the tunnel provides internet egress only, not reachability into the gateway host's Docker services or a home network.
+4. No split tunnelling: every packet leaves through the gateway host, with no per-app or per-subnet bypass.
 5. No Windows or Linux desktop client: those platforms get a documentation pointer that is marked untested.
 6. No new tunnel protocol: the project composes WireGuard, `wstunnel` and Caddy rather than writing its own transport.
 
 ## 5. User stories and acceptance criteria
 
-- **[P0]** As the operator, I want to install the gateway on `mx1` without disturbing the mail server.
-  - [ ] Given a clean `mx1` with postfix running, when I run `vpnctl install`, then the installer captures a pre-install snapshot of postfix unit state, listening ports and DNS records, aborts before writing if port 443 or 80 is already bound, and reports `install: ok`.
+- **[P0]** As the operator, I want to install the gateway on the gateway host without disturbing the mail server.
+  - [ ] Given a clean gateway host with postfix running, when I run `vpnctl install`, then the installer captures a pre-install snapshot of postfix unit state, listening ports and DNS records, aborts before writing if port 443 or 80 is already bound, and reports `install: ok`.
   - [ ] Given a completed install, when I run `vpnctl preflight --verify`, then the snapshot comparison reports zero changed postfix units and zero new non-VPN listeners, and exits 0.
   - [ ] Error: given port 443 is already in use, then the installer exits 3 with `port 443 is bound by <unit>; refusing to continue` and writes nothing.
 
@@ -68,7 +68,7 @@ The filtering reality was established directly, not assumed: the appliance re-si
   - [ ] Given a profile copied to the Mac, when I run `vpnctl client install macbook.conf`, then it installs the `wstunnel` client as a LaunchDaemon, stages the profile for the WireGuard app, and prints the two follow-up actions needed to activate it.
   - [ ] Error: given a device name that already exists, then the command exits 4 with `peer macbook already exists; use --rotate to replace its key`.
 
-- **[P0]** As the operator, I want the Mac's traffic to leave through `mx1` when I am on an unrestricted network.
+- **[P0]** As the operator, I want the Mac's traffic to leave through the gateway host when I am on an unrestricted network.
   - [ ] Given the tunnel is down and a direct path exists, when I toggle the tunnel on, then `vpnctl doctor` reports `connect.state == connected` within 15 seconds and the observed egress IP equals `203.0.113.10`.
   - [ ] Given the tunnel is connected, when I run `vpnctl doctor --check egress`, then it fetches an IP echo service through the tunnel and reports the same address the server sees.
 
@@ -130,9 +130,9 @@ Three surfaces, all thin:
 
 **Out of scope:** mobile clients, Windows and Linux desktop clients, web UI, multi-tenancy, site-to-site, split tunnelling, a custom tunnel protocol, and moving the mail stack.
 
-**Dependencies:** `mx1` as the host; `example.com` on DNSCove for the `vpn` record; Caddy (Apache-2.0), `wstunnel` (BSD-3-Clause), WireGuard tools (GPL-2.0, executed not linked), the WireGuard macOS app, and a corporate proxy the operator is authorised to use.
+**Dependencies:** an existing mail server as the gateway host; `example.com` on DNSCove for the `vpn` record; Caddy (Apache-2.0), `wstunnel` (BSD-3-Clause), WireGuard tools (GPL-2.0, executed not linked), the WireGuard macOS app, and a corporate proxy the operator is authorised to use.
 
-**Constraints:** Tailscale is blocked on the target network and cannot be a management path; the tunnel is the only remote route to mx1. Ubuntu 24.04 systemd, no containers. Apache-2.0 for this repository. The endpoint hostname is `vpn.example.com`. The tunnel must survive a TLS-inspecting appliance, which rules out REALITY, NaiveProxy certificate pinning and client-certificate authentication on inspected networks.
+**Constraints:** Tailscale is blocked on the target network and cannot be a management path; the tunnel is the only remote route to the gateway host. Ubuntu 24.04 systemd, no containers. Apache-2.0 for this repository. The endpoint hostname is `vpn.example.com`. The tunnel must survive a TLS-inspecting appliance, which rules out REALITY, NaiveProxy certificate pinning and client-certificate authentication on inspected networks.
 
 ## 8. Risks and open questions
 
@@ -141,14 +141,14 @@ Three surfaces, all thin:
 | R-001 | Using this on an employer's network may breach the acceptable-use policy or a local law. The operator accepts this risk and the README states it plainly. | Risk | Yoni | Before first use |
 | R-002 | A TLS-inspecting appliance can see that a long-lived WebSocket to one domain exists, and can classify or block that domain by reputation. Detection is possible even when decryption is not. | Risk | Yoni | Ongoing |
 | R-003 | The tunnel egress shares an IP with a mail server. Traffic that draws abuse reports can put mail delivery at risk. Mitigation: the README states the shared-IP risk and the operator keeps high-risk browsing off this path. | Risk | Yoni | Before first use |
-| R-004 | `mx1` has 2 vCPU and 1.9 GB RAM with 731 MB in use. Peak tunnel throughput will be bounded by CPU, not by the link. | Risk | Yoni | At benchmark |
+| R-004 | The gateway host has 2 vCPU and 1.9 GB RAM with 731 MB in use. Peak tunnel throughput will be bounded by CPU, not by the link. | Risk | Yoni | At benchmark |
 | R-005 | TCP inside TCP is sensitive to loss. On a lossy corporate link throughput can collapse in a way plain WireGuard would not. | Risk | Yoni | At benchmark |
 | R-006 | Under inspection the WebSocket path secret is visible to the appliance. It protects the server from being an open relay, not the tunnel contents; WireGuard keys are the real authentication. | Risk | Yoni | At review |
 | R-007 | A new domain with no history is a classification signal. The static page reduces this but does not remove it. | Risk | Yoni | Ongoing |
 | R-008 | `wg-quick` on macOS installs a host route for the WireGuard endpoint. With a loopback endpoint that route points at the LAN gateway and breaks loopback, and with catch-all AllowedIPs the tunnel's own TCP transport then routes into the tunnel and times out. The client must re-point 127.0.0.1 at lo0 and pin the server IP to the physical gateway captured before the default route changes. Verified on 2026-12-02. | Risk | Yoni | Resolved in client config |
-| R-012 | Tailscale is unavailable where this will be used, so reachability to mx1 depends on the tunnel working. A broken WireGuard config leaves no remote path and forces recovery through the provider console. Mitigation: the operator reaches the host at 10.66.0.1 over the tunnel. A break-glass SSH forward was considered and rejected (DL-015), so recovery from a broken tunnel is the provider console, accepted deliberately. | Risk | Yoni | Ongoing |
+| R-012 | Tailscale is unavailable where this will be used, so reachability to the gateway host depends on the tunnel working. A broken WireGuard config leaves no remote path and forces recovery through the provider console. Mitigation: the operator reaches the host at 10.66.0.1 over the tunnel. A break-glass SSH forward was considered and rejected (DL-015), so recovery from a broken tunnel is the provider console, accepted deliberately. | Risk | Yoni | Ongoing |
 | R-010 | `wg-quick` sets DNS during `up`, before the handshake completes, and does not restore it on `down`. Lookups in that window fail and macOS caches the failure: 7083 `getaddrinfo ENOTFOUND` entries and repeated client service restarts were traced to it on 2026-12-02. The profile now sets no `DNS`; the client switches the resolver only after the tunnel is proven, verifies resolution, and flushes the cache on both bring-up and teardown. | Risk | Yoni | Resolved in client design |
-| R-009 | mx1 has no IPv6 path: eth0 carries no global address and there is no default IPv6 route. Carrying ::/0 blackholes IPv6, while omitting it lets IPv6 leave outside the tunnel. The client must block IPv6 while the tunnel is up rather than carry it. Verified on 2026-12-02. | Risk | Yoni | Resolved in client config |
+| R-009 | The gateway host has no IPv6 path: eth0 carries no global address and there is no default IPv6 route. Carrying ::/0 blackholes IPv6, while omitting it lets IPv6 leave outside the tunnel. The client must block IPv6 while the tunnel is up rather than carry it. Verified on 2026-12-02. | Risk | Yoni | Resolved in client config |
 
 ## 9. Instrumentation
 
@@ -162,7 +162,7 @@ Three surfaces, all thin:
 
 ## 10. Rollout and rollback
 
-- **Strategy:** Single host, single user, no flag. Install on `mx1`, connect from the Mac, and run the seven-check doctor from the corporate network before declaring it done.
+- **Strategy:** Single host, single user, no flag. Install on the gateway host, connect from the Mac, and run the seven-check doctor from the corporate network before declaring it done.
 - **Rollback trigger:** Any `preflight --verify` result showing a changed postfix unit or a new non-VPN listener reverts immediately. So does any connect attempt that reports an egress IP other than `203.0.113.10`, or any observed leak with the kill switch armed.
 - **Rollback mechanism:** `vpnctl uninstall` stops and removes the VPN units, closes 80 and 443, and leaves postfix untouched. The DNS record is removed separately through DNSCove. The rollback is tested once on a scratch host before the first real install.
 - **Migration or backfill:** None. There is no existing state to migrate.
@@ -204,7 +204,7 @@ Three surfaces, all thin:
 |---|---|---|---|---|
 | A-001 | constraints | The repository is named `vpn-over-https` and the CLI is `vpnctl`. | Both are descriptive and were used throughout the clarification. | A different public name is chosen. |
 | A-002 | interface | The menu-bar control is the existing open-source WireGuard for macOS app, not a custom app. | It is signed, App Store distributed, and avoids notarising a new binary for v1. | A branded app is wanted, which adds signing and notarisation. |
-| A-003 | integrations | Certificates come from Caddy's built-in ACME over HTTP-01 on port 80. | Port 80 is free on mx1 and certbot is already installed, so either path works; Caddy keeps it in one unit. | Port 80 is blocked at the provider, which forces DNS-01 through DNSCove. |
+| A-003 | integrations | Certificates come from Caddy's built-in ACME over HTTP-01 on port 80. | Port 80 is free on the gateway host and certbot is already installed, so either path works; Caddy keeps it in one unit. | Port 80 is blocked at the provider, which forces DNS-01 through DNSCove. |
 | A-004 | data | The VPN subnet is 10.66.0.0/24 with the server at 10.66.0.1 and devices from 10.66.0.2. | A private range that is unlikely to collide with a hotel or corporate LAN. | It collides with the network in use, which would require a different range. |
 | A-005 | non_functional | TLS verification uses the macOS system trust store with no pinning. | Pinning would break every inspected network, which is the primary case. | The appliance is found to re-sign without installing a trusted root, which makes the tunnel unusable anyway. |
 | A-006 | interface | The site behind the domain is a single static page served by Caddy. | It satisfies the real-host requirement without a CMS or a second service. | The domain needs to host actual content. |
@@ -225,7 +225,7 @@ Three surfaces, all thin:
 | DL-008 | integrations | How does the Mac reach the internet at the filtered location? | A. Explicit proxy with authentication B. PAC file, resolved by the OS C. Transparent interception D. Unknown, must auto-detect | D | §5, §12 |
 | DL-009 | errors | What should happen to the Mac's traffic when the tunnel is down? | A. Kill switch, proxy and DNS exempt B. Hard kill switch, no exemptions C. Fail open, no kill switch | A | §5, §13 |
 | DL-010 | permissions | Who uses this, and on how many devices? | A. Just me, several devices B. Just me, one device C. A few people, per-person keys | A | §2, §5, §12 |
-| DL-011 | constraints | How should it install on mx1? | A. Native systemd, static binaries B. Docker Compose C. Both | A | §7, §12 |
+| DL-011 | constraints | How should it install on the gateway host? | A. Native systemd, static binaries B. Docker Compose C. Both | A | §7, §12 |
 | DL-012 | interface | When it fails, how do you want to find out and diagnose it? | A. On-demand doctor command B. Doctor plus an uptime monitor C. Logs only | A | §5, §6 |
 | DL-013 | rollout | How should you and other people install it? | A. Signed release tarballs and install script B. Homebrew tap for the client C. Git clone and make install | A | §7, §10 |
 | DL-015 | constraints | Do you want a break-glass SSH path over 443 before you travel? | A. Add break-glass SSH over 443 B. No, keep one path only C. Defer until vpnctl exists | B | §7, §8 |

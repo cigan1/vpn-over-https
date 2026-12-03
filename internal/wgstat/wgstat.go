@@ -9,6 +9,7 @@ package wgstat
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -99,6 +100,11 @@ func parseHumanBytes(s string) (uint64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("wgstat: byte count %q: %w", f[0], err)
 	}
+	// ParseFloat accepts NaN, Inf and negatives, and uint64() of those, or of
+	// anything past 2^64, is an arbitrary count. +Inf fails the overflow check.
+	if math.IsNaN(value) || value < 0 {
+		return 0, fmt.Errorf("wgstat: byte count %q is not a non-negative number", f[0])
+	}
 	unit := "B"
 	for _, cand := range []string{"B", "KiB", "MiB", "GiB", "TiB"} {
 		if strings.Contains(s, cand) {
@@ -109,5 +115,9 @@ func parseHumanBytes(s string) (uint64, error) {
 		"B": 1, "KiB": 1024, "MiB": 1024 * 1024, "GiB": 1024 * 1024 * 1024,
 		"TiB": 1024 * 1024 * 1024 * 1024,
 	}[unit]
-	return uint64(value * float64(mult)), nil
+	bytes := value * float64(mult)
+	if bytes >= math.MaxUint64 {
+		return 0, fmt.Errorf("wgstat: byte count %q %s overflows", f[0], unit)
+	}
+	return uint64(bytes), nil
 }

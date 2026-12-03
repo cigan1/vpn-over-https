@@ -1,9 +1,9 @@
 schema: tdd-artifact/v1
 feature: vpn-over-https
-title: VPN over HTTPS gateway on mx1
+title: VPN over HTTPS gateway
 source:
   prd: docs/prd/vpn-over-https.md
-  prd_sha256: "fb5427360d24c706b4d6896c9fa8360d76b21e5dbc81465e2f4ab0162603aead"
+  prd_sha256: "608f05978c0788eb14fcedd10df340398cb5dbecd750617f185fa825859e0f72"
 defaults:
   priority: P1
 non_goals:
@@ -696,7 +696,7 @@ requirements:
 
 
   - id: REQ-016
-    text: "The client keeps its own transport reachable by pinning 127.0.0.1 to lo0 and the server IP to the physical gateway, and blocks IPv6 while the tunnel is up because mx1 has no IPv6 path."
+    text: "The client keeps its own transport reachable by pinning 127.0.0.1 to lo0 and the server IP to the physical gateway, and blocks IPv6 while the tunnel is up because the gateway host has no IPv6 path."
     priority: P0
     type: non-functional
     prd_ref: "§8 R-008, R-009"
@@ -735,8 +735,8 @@ requirements:
         title: SSH to the gateway address succeeds through the tunnel
         given: an established tunnel and no Tailscale connectivity
         when: the operator runs ssh cigan@10.66.0.1
-        then: the session lands on mx1 and reports its hostname
-        oracle: 'ssh exit code 0 and remote hostname is mx1'
+        then: the session lands on the gateway host and reports its hostname
+        oracle: 'ssh exit code 0 and remote hostname matches the gateway host'
         doubles: real tunnel, Tailscale interface absent from the route decision
         status: red
         tags: [management, acceptance]
@@ -892,6 +892,18 @@ requirements:
         test_ref: internal/wgstat/wgstat_test.go::TestParseHandshakeZeroMeansNever
         red_verified: 2026-12-02
         tags: [wgstat, verification]
+      - id: SC-020-e
+        level: unit
+        title: Nonsense byte counts are rejected
+        given: human transfer lines with NaN, Inf, a negative count, and 1e300 TiB
+        when: they are parsed
+        then: each is refused with an error instead of an arbitrary uint64
+        oracle: 'ParseHumanTransfer returns a non-nil error for every input'
+        status: green
+        test_ref: internal/wgstat/fuzz_test.go::TestHumanTransferRejectsNonsenseCounts
+        red_verified: 2026-12-03
+        negative: true
+        tags: [wgstat, fuzz]
 
 
   - id: REQ-021
@@ -992,6 +1004,23 @@ requirements:
         red_verified: 2026-12-03
         negative: true
         tags: [client, security]
+
+  - id: REQ-024
+    text: "vpnctl up and down find the client scripts when the binary is started through a symlink on PATH."
+    priority: P1
+    prd_ref: "§5 Connect on an open network"
+    scenarios:
+      - id: SC-024-a
+        level: unit
+        title: A symlinked binary resolves scripts beside its real location
+        given: vpnctl in <home>/bin, vpn-up.sh in <home>, and a symlink to vpnctl in another directory
+        when: the script is looked up from the symlink's path
+        then: <home>/vpn-up.sh is returned
+        oracle: 'scriptNextTo(link, "vpn-up.sh") resolves to <home>/vpn-up.sh with no error'
+        status: green
+        test_ref: internal/lifecycle/lifecycle_test.go::TestScriptIsFoundThroughASymlinkedBinary
+        red_verified: 2026-12-03
+        tags: [cli, install]
 
 open_questions:
   - id: OQ-001

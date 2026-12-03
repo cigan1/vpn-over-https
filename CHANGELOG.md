@@ -6,8 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `vpnctl up` and `down` now find the client scripts when `vpnctl` is started
+  through a symlink such as `/usr/local/bin/vpnctl`.
+- The human-readable transfer parser rejects `NaN`, `Inf`, negative and
+  overflowing byte counts instead of returning an arbitrary number.
+
 ### Added
 
+- Go fuzz targets for the WireGuard status parsers.
+- README install steps for the client scripts and the CLI, and status badges.
+- A disclosure process and direct advisory link in `SECURITY.md`.
 - Server bootstrap for Ubuntu 24.04: Caddy terminating TLS on 443 with ACME over
   `tls-alpn-01`, `wstunnel` on loopback, WireGuard on loopback with NAT.
 - macOS client scripts that snapshot host DNS and IPv6, pin the endpoint route to
@@ -22,7 +32,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Verified
 
-- Full-tunnel IPv4 egress from macOS through mx1, on a network that only allows
+- Full-tunnel IPv4 egress from macOS through the gateway host, on a network that only allows
   HTTPS and drops ICMP.
 - Teardown that restores IPv4, DNS and IPv6 without a re-login.
 
