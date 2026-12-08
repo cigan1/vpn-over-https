@@ -40,14 +40,18 @@ fi
 # --- 1. snapshot host state ------------------------------------------------
 services_file "$STATE_DIR/services.txt"
 
-if [ -x "$VPNCTL" ] && [ ! -f "$DNS_SNAPSHOT" ]; then
+if [ ! -x "$VPNCTL" ]; then
+  echo "warning: $VPNCTL missing; DNS cannot be snapshotted" >&2
+elif [ -f "$DNS_SNAPSHOT" ]; then
+  # A snapshot left by an earlier run holds the pre-tunnel resolvers; taking a
+  # new one now could capture tunnel DNS if that run never restored.
+  echo "note: keeping the DNS snapshot from an earlier run ($DNS_SNAPSHOT)" >&2
+else
   set -- dns save --out "$DNS_SNAPSHOT"
   while IFS= read -r s; do
     [ -n "$s" ] && set -- "$@" --service "$s"
   done < "$STATE_DIR/services.txt"
   "$VPNCTL" "$@" || echo "warning: could not snapshot DNS" >&2
-else
-  echo "warning: $VPNCTL missing; DNS cannot be snapshotted" >&2
 fi
 
 [ -f "$IPV6_SNAPSHOT" ] || : > "$IPV6_SNAPSHOT"
