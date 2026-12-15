@@ -143,19 +143,20 @@ struct MenuView: View {
 
     private var egressCard: some View {
         let leaking = status?.egressLeaking == true
-        let tint = leaking ? Palette.red : Palette.green
+        let verified = status?.egressOK == true
+        let tint = leaking ? Palette.red : (verified ? Palette.green : Palette.amber)
         return StatCard(
             accent: tint,
             symbol: leaking ? "exclamationmark.triangle.fill" : "network",
             symbolTint: tint,
             title: "EGRESS",
-            subtitle: leaking ? "traffic is leaving through your ISP" : "where your traffic exits",
+            subtitle: leaking ? "unexpected exit address" : "where your traffic exits",
             value: status?.egressIP.isEmpty == false ? status!.egressIP : "unknown",
             valueColor: tint,
-            detail: leaking
-                ? "expected \(status?.egressExpected ?? "—")"
-                : "matches \(status?.egressExpected ?? "—")",
-            badge: leaking ? "MISMATCH" : (status?.egressOK == true ? "VERIFIED" : "UNKNOWN"),
+            detail: verified
+                ? "matches \(status?.egressExpected ?? "—")"
+                : "expected \(status?.egressExpected ?? "—")",
+            badge: leaking ? "MISMATCH" : (verified ? "VERIFIED" : "UNKNOWN"),
             badgeTint: tint
         )
     }

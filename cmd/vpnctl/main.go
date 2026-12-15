@@ -20,6 +20,7 @@ import (
 
 	"github.com/cigan1/vpn-over-https/internal/config"
 	"github.com/cigan1/vpn-over-https/internal/dnsstate"
+	"github.com/cigan1/vpn-over-https/internal/doctor"
 	"github.com/cigan1/vpn-over-https/internal/leakguard"
 	"github.com/cigan1/vpn-over-https/internal/lifecycle"
 	"github.com/cigan1/vpn-over-https/internal/status"
@@ -44,6 +45,8 @@ func main() {
 		err = cmdTeardown(os.Args[2:])
 	case "status":
 		err = cmdStatus(os.Args[2:])
+	case "record":
+		err = cmdRecord(os.Args[2:])
 	case "leakguard":
 		err = cmdLeakguard(os.Args[2:])
 	case "up":
@@ -77,6 +80,7 @@ func usage() {
 Usage:
   vpnctl up | down                  connect and disconnect (needs sudo)
   vpnctl status [--out FILE] [--state DIR] [--expected-egress IP]
+  vpnctl record --state DIR --expected-egress IP [--dns IP] [--duration 5m]
   vpnctl peer add NAME [--config PATH] [--out DIR] [--domain D --path-secret S] [--rotate]
   vpnctl peer list [--config PATH]
   vpnctl peer revoke NAME [--config PATH]
@@ -286,6 +290,24 @@ func cmdWgstat(args []string) error {
 	}
 	fmt.Printf("received=%d sent=%d handshake=%d\n", rx, tx, ts)
 	return nil
+}
+
+func cmdRecord(args []string) error {
+	fs := flag.NewFlagSet("record", flag.ContinueOnError)
+	var recorder doctor.Recorder
+	fs.StringVar(&recorder.StateDir, "state", "", "client state directory containing wstunnel.pid")
+	fs.StringVar(&recorder.ExpectedIP, "expected-egress", "", "expected VPN egress IPv4")
+	fs.StringVar(&recorder.TunnelDNS, "dns", "1.1.1.1", "configured tunnel resolver IPv4")
+	duration := fs.Duration("duration", 5*time.Minute, "how long to sample")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 || *duration <= 0 {
+		return fmt.Errorf("record expects flags only and a positive --duration")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), *duration)
+	defer cancel()
+	return recorder.Record(ctx, os.Stdout)
 }
 
 func cmdStatus(args []string) error {

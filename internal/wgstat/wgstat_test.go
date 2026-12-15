@@ -71,6 +71,13 @@ func TestParseHandshakeZeroMeansNever(t *testing.T) {
 	}
 }
 
+func TestParseHandshakeUsesTimestampsNotDigitsInPeerKeys(t *testing.T) {
+	got, err := ParseHandshake("b9YnC1=\t1796173444\nkey2=\t0\nkey3=\t1796173400\n")
+	if err != nil || got != 1796173444 {
+		t.Fatalf("latest handshake = %d, %v", got, err)
+	}
+}
+
 // The regression: the pretty line puts the number before the word "received",
 // so a "received: N" regex silently reads zero on a busy tunnel.
 func TestParseHumanTransferReadsNumberBeforeTheWord(t *testing.T) {

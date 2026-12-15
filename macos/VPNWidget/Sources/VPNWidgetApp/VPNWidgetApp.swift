@@ -31,8 +31,14 @@ struct Probe {
     }
 
     func load() -> VPNStatus? {
+        // A failed live probe must not resurrect an old verified connection.
+        func recentSnapshot() -> VPNStatus? {
+            let store = SnapshotStore()
+            guard let age = store.age(), (0...15).contains(age) else { return nil }
+            return store.load()
+        }
         guard let url = Bundle.main.url(forResource: "vpnctl", withExtension: nil) else {
-            return SnapshotStore().load()
+            return recentSnapshot()
         }
         let p = Process()
         p.executableURL = url
@@ -47,7 +53,7 @@ struct Probe {
             guard p.terminationStatus == 0 else { return nil }
             return try JSONDecoder().decode(VPNStatus.self, from: data)
         } catch {
-            return SnapshotStore().load()
+            return recentSnapshot()
         }
     }
 }

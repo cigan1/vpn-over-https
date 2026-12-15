@@ -193,7 +193,7 @@ each service's setting afterwards.
 | ACME over `tls-alpn-01` with port 80 closed | Working, verified |
 | Probe resistance (`404` on the secret path) | Working, verified |
 | Full-tunnel IPv4 egress from macOS | Working, verified |
-| `vpnctl` CLI (Go) | `up`, `down`, `status`, `peer`, `render`, `dns`, `teardown`, `leakguard`, `ruleset`, `wgstat`, `version`; unit tested |
+| `vpnctl` CLI (Go) | `up`, `down`, `status`, `record`, `peer`, `render`, `dns`, `teardown`, `leakguard`, `ruleset`, `wgstat`, `version`; unit tested |
 | DNS snapshot and exact restore | Implemented and tested |
 | Teardown that cannot strand the host | Implemented, unit tested, mutation checked |
 | IPv6 leak | Blocked by disabling IPv6 per service while up (and by pf when the guard is armed) |
@@ -214,6 +214,43 @@ vpnctl status       # state, throughput, egress, guards
 `/usr/local/bin` symlink from the install step works. Set `VPN_DIR` when the scripts
 live elsewhere. `up` and `down` are the same code paths the shell scripts run;
 `vpnctl` dispatches to them so there is one surface to remember.
+
+## Green indicator, no internet
+
+Start the recorder **before connecting**, from the checkout on the Mac. It
+builds its own copy of `vpnctl` with Go, asks for sudo to read WireGuard and
+pf, and returns after saving the first sample. It works with an existing client
+install. Pass the client directory as an argument if it differs from the default.
+
+```sh
+./scripts/record-vpn.sh
+cd ~/.vpn-over-https
+sudo ./vpn-up.sh
+# Try the failing app for 20–30 seconds. You can disconnect at any time:
+sudo ./vpn-down.sh
+```
+
+The recorder runs independently for five minutes, sampling every five seconds.
+It does **not** disconnect the VPN. Allow ten seconds after disconnecting to
+capture recovery. The printed path under `qa-results/` holds a private, local
+text log. Read it with `less` even if the connection is still down. It includes
+IP addresses, but omits keys, proxy URLs, response bodies and raw process logs.
+
+Compare the samples before, during and after the outage:
+
+- `ipify` and `apple` make fresh IPv4 HTTPS requests without an HTTP proxy.
+  `fixed` repeats the ipify request using the first working server IP, keeping
+  TLS verification. If `fixed` works and the others report `curl=6`, check DNS.
+  `direct_tunnel_dns` queries the configured resolver when macOS lists it,
+  so a cached lookup cannot hide an unreachable resolver.
+- With the VPN up, `low` and `high` (routes to 8.8.8.8 and 208.67.222.222)
+  should both use the WireGuard `utun`. `endpoint` should use the physical
+  network and `loopback` should use `lo0`. Compare `dns` with `resolvers`:
+  a resolver pinned to the physical gateway may be unreachable there.
+- If `tx` grows while `rx` stops and `handshake_age` climbs, check
+  `established443` (wstunnel's sockets) and `endpoint_tcp443` (a new TCP
+  connection). If both HTTPS checks work, compare the failing app's proxy
+  settings and destination with these direct checks.
 
 ## Managing peers
 
@@ -249,6 +286,9 @@ verification and leak-guard status, in the same card layout as the quota widget.
 No root and no daemon: the app runs a bundled `vpnctl status`, which reads
 `netstat -ib` and `ifconfig`, both readable by any user. `vpn-up.sh` opens it
 and `vpn-down.sh` quits it, so the widget exists only while the tunnel does.
+Egress verification is cached for up to 15 seconds. A failed refresh clears the
+previous verification and shows `UNKNOWN`. Run `./scripts/install-widget.sh`
+to update the widget's bundled probe after upgrading.
 
 ## Development
 

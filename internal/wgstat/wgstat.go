@@ -54,18 +54,25 @@ func ParseTransfer(out string) (rx, tx uint64, err error) {
 	return rx, tx, nil
 }
 
-// ParseHandshake parses `wg show <iface> latest-handshakes`, which prints a Unix
-// timestamp per peer. Zero means a handshake has never completed.
+// ParseHandshake takes the newest timestamp in `wg show <iface> latest-handshakes`.
+// The optional first column is a peer key, which can itself contain digits.
 func ParseHandshake(out string) (int64, error) {
-	fields := strings.Fields(strings.TrimSpace(out))
-	if len(fields) == 0 {
-		return 0, fmt.Errorf("wgstat: no handshake timestamp in %q", out)
+	var latest int64 = -1
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		ts, err := strconv.ParseInt(fields[len(fields)-1], 10, 64)
+		if err != nil || ts < 0 || len(fields) > 2 {
+			return 0, fmt.Errorf("wgstat: invalid handshake timestamp")
+		}
+		latest = max(latest, ts)
 	}
-	v, err := strconv.ParseInt(fields[0], 10, 64)
-	if err != nil {
-		return 0, fmt.Errorf("wgstat: handshake timestamp %q: %w", fields[0], err)
+	if latest < 0 {
+		return 0, fmt.Errorf("wgstat: no handshake timestamp")
 	}
-	return v, nil
+	return latest, nil
 }
 
 // ParseHumanTransfer parses the `transfer: 31.22 MiB received, 6.79 MiB sent`

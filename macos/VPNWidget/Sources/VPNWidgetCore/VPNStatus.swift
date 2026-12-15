@@ -104,7 +104,8 @@ public enum Health: String, Sendable {
 public extension VPNStatus {
     var health: Health {
         switch state {
-        case "connected": return .connected
+        case "connected":
+            return egressIP.isEmpty || egressExpected.isEmpty ? .degraded : .connected
         case "degraded": return .degraded
         default: return .down
         }
@@ -112,7 +113,9 @@ public extension VPNStatus {
 
     /// A tunnel that is up but whose traffic is leaving through the ISP is the
     /// single most important thing this widget can show, so it is not "healthy".
-    var egressLeaking: Bool { !egressOK && health != .down }
+    var egressLeaking: Bool {
+        !egressIP.isEmpty && !egressExpected.isEmpty && !egressOK && health != .down
+    }
 }
 
 /// Loads the snapshot the root producer writes every few seconds.
