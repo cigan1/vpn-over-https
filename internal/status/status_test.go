@@ -14,6 +14,50 @@ import (
 
 var now = time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
 
+func TestDNSProtectionRequiresTheTunnelRoute(t *testing.T) {
+	for _, tc := range []struct {
+		route string
+		want  bool
+	}{{"en0", false}, {"utun7", false}, {"utun6", true}} {
+		t.Run(tc.route, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("PATH", dir)
+			for name, body := range map[string]string{
+				"networksetup": `echo "1.1.1.1"`,
+				"scutil":       `echo "nameserver[0] : 1.1.1.1"`,
+				"route":        `echo "interface: ` + tc.route + `"`,
+			} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			c := Collector{StateDir: dir}
+			if got := c.readProtection(context.Background(), "utun6").DNSOverridden; got != tc.want {
+				t.Fatalf("resolver routed over %s: DNS via tunnel = %t, want %t", tc.route, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestWidgetLoadsClientIdentityWithoutStateConfig(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dir := filepath.Join(home, ".vpn-over-https")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config"), []byte("ENDPOINT_DOMAIN=vpn.example.com\nEXPECTED_IP=203.0.113.10\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := LoadConfig(filepath.Join(home, "Library", "Application Support", "VPNWidget"))
+	if cfg.ExpectedEgress != "203.0.113.10" || cfg.Endpoint != "vpn.example.com" {
+		t.Fatalf("widget has no deployment identity: %+v", cfg)
+	}
+	if cfg := LoadConfig(t.TempDir()); cfg != (Config{}) {
+		t.Fatalf("unrelated state directory inherited widget settings: %+v", cfg)
+	}
+}
+
 func TestNoInterfaceIsDown(t *testing.T) {
 	s := Derive(Inputs{Now: now, EgressExpected: "203.0.113.10"})
 	if s.State != Down {

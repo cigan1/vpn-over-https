@@ -73,10 +73,13 @@ Four design notes that are not obvious and cost real debugging time:
   it. The tunnel already fails closed while its interface exists; the guard only
   closes the window where the interface is gone but the host is still online.
   Treat `2 OF 3` in the widget as the accurate reading.
-- **DNS must not depend on the tunnel to bootstrap.** Resolver addresses are
-  pinned to the physical gateway for the tunnel's lifetime, and the resolver is
-  switched only after the handshake. Without that, lookups fail during bring-up,
-  macOS caches the failure, and clients hang long after the tunnel is healthy.
+- **Wi-Fi resolver routes are temporary.** A `/32` route to `1.1.1.1` takes
+  precedence over both WireGuard `/1` routes, even when macOS says it uses
+  the VPN resolver. After bootstrap the client removes its temporary routes,
+  checks the resolver's actual interface, makes a fresh DNS query and verifies
+  HTTPS egress after the switch. If these checks fail, it tears down the VPN.
+  The transport dials the pinned IP with the configured TLS name and HTTP Host
+  so reconnects do not need DNS through a broken tunnel.
 - The Caddy matcher must be **path only**. Adding `header Connection *Upgrade*` conditions
   silently returns 404 to `wstunnel`'s upgrade.
 - `wg-quick` sets DNS on every network service and does not restore it on `wg-quick down`;
@@ -130,7 +133,7 @@ $EDITOR ~/.vpn-over-https/config   # ENDPOINT_DOMAIN and EXPECTED_IP
 chmod 600 ~/.vpn-over-https/config
 
 # Client scripts and the CLI, from a checkout of this repository.
-cp client/lib.sh client/vpn-up.sh client/vpn-down.sh ~/.vpn-over-https/
+cp client/lib.sh client/vpn-up.sh client/vpn-down.sh client/vpn-fix-dns.sh ~/.vpn-over-https/
 mkdir -p ~/.vpn-over-https/bin
 go build -o ~/.vpn-over-https/bin/vpnctl ./cmd/vpnctl
 
@@ -217,6 +220,19 @@ live elsewhere. `up` and `down` are the same code paths the shell scripts run;
 
 ## Green indicator, no internet
 
+If you upgraded the scripts with the tunnel already running, repair the
+previous client's DNS routes without disconnecting:
+
+```sh
+sudo ~/.vpn-over-https/vpn-fix-dns.sh
+```
+
+This checks the active profile and removes only recorded resolver host routes
+that still point at the saved gateway. It checks DNS and HTTPS through the VPN
+and restores the removed routes if verification fails. New connections do
+this handoff automatically. The widget's **DNS via tunnel** check now uses
+the actual route, not just the configured DNS address.
+
 Start the recorder **before connecting**, from the checkout on the Mac. It
 builds its own copy of `vpnctl` with Go, asks for sudo to read WireGuard and
 pf, and returns after saving the first sample. It works with an existing client
@@ -243,10 +259,11 @@ Compare the samples before, during and after the outage:
   TLS verification. If `fixed` works and the others report `curl=6`, check DNS.
   `direct_tunnel_dns` queries the configured resolver when macOS lists it,
   so a cached lookup cannot hide an unreachable resolver.
-- With the VPN up, `low` and `high` (routes to 8.8.8.8 and 208.67.222.222)
+- With the VPN up, `low` and `high` (routes to 66.0.0.1 and 151.101.1.69)
   should both use the WireGuard `utun`. `endpoint` should use the physical
   network and `loopback` should use `lo0`. Compare `dns` with `resolvers`:
-  a resolver pinned to the physical gateway may be unreachable there.
+  a resolver pinned to the physical gateway bypasses the VPN and may be
+  unreachable there.
 - If `tx` grows while `rx` stops and `handshake_age` climbs, check
   `established443` (wstunnel's sockets) and `endpoint_tcp443` (a new TCP
   connection). If both HTTPS checks work, compare the failing app's proxy

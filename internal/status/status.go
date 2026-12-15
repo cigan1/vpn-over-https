@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -192,11 +193,31 @@ type Config struct {
 // ConfigPath is the deployment config inside a state directory.
 func ConfigPath(stateDir string) string { return filepath.Join(stateDir, "config.json") }
 
-// LoadConfig reads the deployment config. A missing file is not an error: the
-// caller falls back to flags, and then to unknown.
+// The bundled probe uses its own cache directory. On existing installs the
+// only deployment identity is in the Mac client's key=value file.
 func LoadConfig(stateDir string) Config {
 	var c Config
 	b, err := os.ReadFile(ConfigPath(stateDir))
+	if os.IsNotExist(err) {
+		home, err := os.UserHomeDir()
+		if err != nil || filepath.Clean(stateDir) != filepath.Join(home, "Library", "Application Support", "VPNWidget") {
+			return c
+		}
+		data, err := os.ReadFile(filepath.Join(home, ".vpn-over-https", "config"))
+		if err != nil {
+			return c
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			key, value, _ := strings.Cut(line, "=")
+			switch key {
+			case "ENDPOINT_DOMAIN":
+				c.Endpoint = strings.TrimSpace(value)
+			case "EXPECTED_IP":
+				c.ExpectedEgress = strings.TrimSpace(value)
+			}
+		}
+		return c
+	}
 	if err != nil {
 		return c
 	}

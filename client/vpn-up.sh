@@ -28,6 +28,9 @@ MISSING
   exit 1
 fi
 
+valid_ipv4 "$EXPECTED_IP" && valid_ipv4 "$TUNNEL_DNS" &&
+  [ "$EXPECTED_IP" != "$TUNNEL_DNS" ] || die "EXPECTED_IP and TUNNEL_DNS must be distinct IPv4 addresses"
+[ -x "$VPNCTL" ] || die "$VPNCTL missing; cannot snapshot and restore DNS"
 mkdir -p "$STATE_DIR"
 rm -f "$STATE_DIR/wgstat.debug"
 # Publish the deployment identity for the widget, which runs unprivileged.
@@ -36,13 +39,12 @@ rm -f "$STATE_DIR/wgstat.debug"
 if IFACE=$(vpn_iface); then
   die "a tunnel is already up on $IFACE; run vpn-down.sh first"
 fi
+[ ! -s "$DNS_ROUTES" ] || die "resolver routes left by a previous run; run vpn-down.sh first"
 
 # --- 1. snapshot host state ------------------------------------------------
 services_file "$STATE_DIR/services.txt"
 
-if [ ! -x "$VPNCTL" ]; then
-  echo "warning: $VPNCTL missing; DNS cannot be snapshotted" >&2
-elif [ -f "$DNS_SNAPSHOT" ]; then
+if [ -f "$DNS_SNAPSHOT" ]; then
   # A snapshot left by an earlier run holds the pre-tunnel resolvers; taking a
   # new one now could capture tunnel DNS if that run never restored.
   echo "note: keeping the DNS snapshot from an earlier run ($DNS_SNAPSHOT)" >&2
@@ -51,8 +53,13 @@ else
   while IFS= read -r s; do
     [ -n "$s" ] && set -- "$@" --service "$s"
   done < "$STATE_DIR/services.txt"
-  "$VPNCTL" "$@" || echo "warning: could not snapshot DNS" >&2
+  "$VPNCTL" "$@" || die "could not snapshot DNS"
 fi
+
+GW=$(route -n get default | awk '/gateway:/{print $2}')
+valid_ipv4 "$GW" || die "no default IPv4 gateway found"
+echo "physical gateway: $GW"
+echo "$GW" > "$STATE_DIR/gateway" || die "cannot save the physical gateway"
 
 [ -f "$IPV6_SNAPSHOT" ] || : > "$IPV6_SNAPSHOT"
 while IFS= read -r s; do
@@ -66,21 +73,7 @@ while IFS= read -r s; do
 done < "$STATE_DIR/services.txt"
 
 # --- 2. pin the endpoint before the default route moves --------------------
-GW=$(route -n get default | awk '/gateway:/{print $2}')
-[ -n "$GW" ] || die "no default gateway found"
-echo "physical gateway: $GW"
-echo "$GW" > "$STATE_DIR/gateway"
-
-# Pin the resolvers to the physical gateway as well. Once the tunnel's routes
-# are installed, a query to 1.1.1.1 is routed into the tunnel - which cannot
-# carry it until the handshake completes. DNS then depends on the very thing it
-# is needed to bootstrap, every lookup in that window fails, macOS caches the
-# failure, and clients hang long after the tunnel is healthy.
-for ns in $(scutil --dns 2>/dev/null | sed -n 's/.*nameserver\[[0-9]*\] : //p' |
-            grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | sort -u); do
-  /sbin/route -n add -inet "$ns" -gateway "$GW" 2>/dev/null || true
-  printf '%s\n' "$ns" >> "$STATE_DIR/dnsroutes"
-done
+pin_bootstrap_dns "$GW" || { teardown_now; die "could not track temporary resolver routes"; }
 
 # Pin the endpoint to the physical gateway before the transport starts, so
 # wstunnel's connection never depends on a route change made mid-handshake.
@@ -109,11 +102,14 @@ if lsof -nP -iUDP:51820 >/dev/null 2>&1; then
   die "UDP 51820 is still held by ${owner:-another process}"
 fi
 
+# Reconnecting the transport must not require a lookup through a dead tunnel.
+# Dial the pinned address, keeping the domain for TLS verification and HTTP.
 "$WSTUNNEL" client --tls-verify-certificate \
+  --tls-sni-override "$ENDPOINT_DOMAIN" --http-headers "Host: $ENDPOINT_DOMAIN" \
   --connection-min-idle 2 \
   -P "$(cat "$VPN_DIR/secret")" \
   -L 'udp://51820:127.0.0.1:51820?timeout_sec=0' \
-  wss://$ENDPOINT_DOMAIN:443 > "$STATE_DIR/wstunnel.log" 2>&1 &
+  "wss://$EXPECTED_IP:443" > "$STATE_DIR/wstunnel.log" 2>&1 &
 echo $! > "$PIDFILE"
 sleep 3
 kill -0 "$(cat "$PIDFILE")" 2>/dev/null || {
@@ -133,7 +129,7 @@ kill -0 "$(cat "$PIDFILE")" 2>/dev/null || {
 w=0
 PID=$(cat "$PIDFILE")
 while [ $w -lt 15 ]; do
-  if lsof -nP -p "$PID" -iTCP:443 2>/dev/null | grep -q ESTABLISHED; then break; fi
+  if lsof -nP -a -p "$PID" -iTCP:443 2>/dev/null | grep -q ESTABLISHED; then break; fi
   sleep 1; w=$((w+1))
 done
 if [ $w -ge 15 ]; then
@@ -161,19 +157,26 @@ while [ $i -lt 30 ]; do
   if [ -n "${rx:-}" ] && [ "$rx" -gt 0 ] 2>/dev/null; then
     printf ' (traffic after %ss)' "$i"; EGRESS=ready; break
   fi
-  EGRESS=$(curl -4 -s --max-time 4 https://api.ipify.org 2>/dev/null || true)
+  EGRESS=$(curl -q -4 -fs --noproxy '*' --max-time 4 https://api.ipify.org 2>/dev/null || true)
   [ "$EGRESS" = "$EXPECTED_IP" ] && { printf ' (egress after %ss)' "$i"; break; }
   printf '.'; sleep 1; i=$((i+1))
 done
 echo
 
+# --- 6. switch DNS and prove egress again through the final resolver -------
+# A Wi-Fi resolver may be the same IP as TUNNEL_DNS. Its /32 beats both /1s.
+# First release the bootstrap pins, then prove a fresh lookup through our utun
+# before changing the system settings. Never leave a "connected" DNS fallback.
+activate_tunnel_dns "$IFACE" || { teardown_now; die "could not verify DNS via $IFACE"; }
+echo "dns: resolving through $IFACE ($TUNNEL_DNS)"
+
 # Always take a patient reading at the end. The loop's probes are short so it
 # can react quickly, but the verdict must not rest on a four second attempt.
 # stderr and the exit code are kept: suppressing them once left "egress is
 # unknown" with no way to tell a DNS failure from a TLS stall.
-EGRESS=$(curl -4 -s --max-time 20 https://api.ipify.org 2>"$STATE_DIR/egress.err")
+EGRESS=$(curl -q -4 -fsS --noproxy '*' --max-time 20 https://api.ipify.org 2>"$STATE_DIR/egress.err")
 CURL_RC=$?
-if [ "$EGRESS" != "$EXPECTED_IP" ]; then
+if [ "$CURL_RC" -ne 0 ] || [ "$EGRESS" != "$EXPECTED_IP" ]; then
   "$WG" show "$IFACE" >&2 || true
   [ -f "$STATE_DIR/wgstat.debug" ] && { echo "wg said:" >&2; cat "$STATE_DIR/wgstat.debug" >&2; }
   echo "curl exit: $CURL_RC" >&2
@@ -187,18 +190,6 @@ if [ "$EGRESS" != "$EXPECTED_IP" ]; then
   teardown_now
   die "egress is ${EGRESS:-unknown}, expected $EXPECTED_IP"
 fi
-# --- 6. DNS ---------------------------------------------------------------
-# Only now, with the tunnel carrying traffic, is it safe to point the system
-# resolver into it. Switching earlier leaves a window where nothing resolves,
-# which macOS caches and applications like opencode never recover from.
-set_tunnel_dns
-if dns_resolves; then
-  echo "dns: resolving through the tunnel ($TUNNEL_DNS)"
-else
-  "$VPNCTL" dns restore --in "$DNS_SNAPSHOT" >/dev/null 2>&1 || true
-  flush_dns
-  echo "warning: resolution failed after the DNS switch; reverted to the host resolvers" >&2
-fi
 
 # --- 7. arm the leak guard (OPT-IN, off by default) -----------------------
 # The guard has failed to arm three times for three different reasons and, in
@@ -211,12 +202,8 @@ fi
 # only closes the narrower window where the interface is gone but the host is
 # still online.
 if [ "${KILL_SWITCH:-0}" = "1" ]; then
-  resolver_args=""
-  for ns in $(scutil --dns 2>/dev/null | sed -n 's/.*nameserver\[[0-9]*\] : //p' |
-              grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | sort -u); do
-    resolver_args="$resolver_args --resolver $ns"
-  done
-  if "$VPNCTL" leakguard enable --iface "$IFACE" --endpoint "$EXPECTED_IP" --state "$STATE_DIR" $resolver_args; then
+  # DNS already uses the tunnel. Do not punch a separate physical port-53 hole.
+  if "$VPNCTL" leakguard enable --iface "$IFACE" --endpoint "$EXPECTED_IP" --state "$STATE_DIR"; then
     sleep 1
     # Verify with a direct probe and retry: this network drops the occasional
     # connection for ten seconds, and flushing a working guard over a transient
