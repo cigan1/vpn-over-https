@@ -10,11 +10,12 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
-
-	"github.com/cigan1/vpn-over-https/internal/leakguard"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/cigan1/vpn-over-https/internal/leakguard"
+	"github.com/cigan1/vpn-over-https/internal/wgstat"
 )
 
 // Collector gathers live values. Every field is best-effort: a widget that
@@ -46,20 +47,22 @@ func (c *Collector) Collect(ctx context.Context) Snapshot {
 		in.LastError = err.Error()
 	}
 
-	prev, connectedAt := c.loadMarks()
-	in.Previous = prev
-	in.ConnectedAt = connectedAt
-	if iface != "" {
-		if connectedAt.IsZero() {
-			connectedAt = now
-		}
-		in.ConnectedAt = connectedAt
-	} else {
-		connectedAt = time.Time{}
+	m := c.readMarks()
+	if m.Interface != iface || (m.Previous != nil && (rx < m.Previous.RxBytes || tx < m.Previous.TxBytes)) {
+		// Verification and counters belong to the previous tunnel.
+		m = marks{Interface: iface}
 	}
-	c.saveMarks(&Sample{At: now, RxBytes: rx, TxBytes: tx}, connectedAt)
-
-	in.EgressIP, in.EgressChecked = c.cachedEgress(ctx, now)
+	if iface != "" && m.ConnectedAt.IsZero() {
+		m.ConnectedAt = now
+	}
+	in.Previous, in.ConnectedAt = m.Previous, m.ConnectedAt
+	m.Previous = &Sample{At: now, RxBytes: rx, TxBytes: tx}
+	if err := c.refreshEgress(ctx, now, &m); err != nil {
+		in.LastError = "egress check failed: " + err.Error()
+		in.EgressFailed = true
+	}
+	in.EgressIP, in.EgressChecked = m.EgressIP, m.EgressAt
+	c.writeMarks(m)
 	in.Protection = c.readProtection(ctx, iface)
 
 	// Run the two latency probes concurrently: one is a lossy ICMP round trip
@@ -82,16 +85,13 @@ func (c *Collector) readWireGuard(ctx context.Context) (string, uint64, uint64, 
 	if wg == "" {
 		wg = "/opt/homebrew/bin/wg"
 	}
-	out, err := exec.CommandContext(ctx, wg, "show", "interfaces").Output()
-	if err != nil {
-		return "", 0, 0, time.Time{}, fmt.Errorf("wg unavailable: %w", err)
-	}
+	out, listErr := exec.CommandContext(ctx, wg, "show", "interfaces").Output()
 	for _, iface := range strings.Fields(string(out)) {
 		hsOut, err := exec.CommandContext(ctx, wg, "show", iface, "latest-handshakes").Output()
 		if err != nil {
 			continue
 		}
-		ts, err := firstInt(string(hsOut))
+		ts, err := wgstat.ParseHandshake(string(hsOut))
 		if err != nil {
 			continue
 		}
@@ -105,7 +105,10 @@ func (c *Collector) readWireGuard(ctx context.Context) (string, uint64, uint64, 
 		if err != nil {
 			continue
 		}
-		rx, tx := sumTransfer(string(xfer))
+		rx, tx, err := wgstat.ParseTransfer(string(xfer))
+		if err != nil {
+			continue
+		}
 		return iface, rx, tx, handshake, nil
 	}
 	// Fallback for an unprivileged read: find the utun carrying our address and
@@ -114,6 +117,9 @@ func (c *Collector) readWireGuard(ctx context.Context) (string, uint64, uint64, 
 	if iface := c.interfaceByAddress(ctx); iface != "" {
 		rx, tx := c.netstatBytes(ctx, iface)
 		return iface, rx, tx, time.Time{}, nil
+	}
+	if listErr != nil {
+		return "", 0, 0, time.Time{}, fmt.Errorf("wg unavailable: %w", listErr)
 	}
 	return "", 0, 0, time.Time{}, nil
 }
@@ -127,53 +133,23 @@ func (c *Collector) interfaceByAddress(ctx context.Context) string {
 	}
 	current := ""
 	for _, line := range strings.Split(string(out), "\n") {
-		if strings.HasPrefix(line, "utun") && strings.Contains(line, ":") {
-			current = strings.Fields(line)[0]
-			current = strings.TrimSuffix(current, ":")
+		if name, _, ok := strings.Cut(line, ":"); ok && !strings.ContainsAny(name, " \t") {
+			current = name
 			continue
 		}
-		if current != "" && strings.Contains(line, "inet 10.66.0.2") {
+		f := strings.Fields(line)
+		if strings.HasPrefix(current, "utun") && len(f) >= 2 && f[0] == "inet" && f[1] == "10.66.0.2" {
 			return current
 		}
 	}
 	return ""
 }
 
-var firstIntRE = regexp.MustCompile(`\d+`)
-
-func firstInt(s string) (int64, error) {
-	m := firstIntRE.FindString(s)
-	if m == "" {
-		return 0, fmt.Errorf("no number in %q", s)
-	}
-	return strconv.ParseInt(m, 10, 64)
-}
-
-func sumTransfer(out string) (uint64, uint64) {
-	var rx, tx uint64
-	for _, line := range strings.Split(out, "\n") {
-		f := strings.Fields(line)
-		var r, s string
-		switch len(f) {
-		case 3:
-			r, s = f[1], f[2]
-		case 2:
-			r, s = f[0], f[1]
-		default:
-			continue
-		}
-		rv, _ := strconv.ParseUint(r, 10, 64)
-		sv, _ := strconv.ParseUint(s, 10, 64)
-		rx += rv
-		tx += sv
-	}
-	return rx, tx
-}
-
 // marksPath is where the previous sample and the connected-since time live.
 func (c *Collector) marksPath() string { return filepath.Join(c.StateDir, "status-marks.json") }
 
 type marks struct {
+	Interface   string    `json:"interface"`
 	Previous    *Sample   `json:"previous"`
 	ConnectedAt time.Time `json:"connected_at"`
 	EgressIP    string    `json:"egress_ip"`
@@ -190,18 +166,6 @@ func (c *Collector) readMarks() marks {
 	return m
 }
 
-func (c *Collector) loadMarks() (*Sample, time.Time) {
-	m := c.readMarks()
-	return m.Previous, m.ConnectedAt
-}
-
-func (c *Collector) saveMarks(prev *Sample, connectedAt time.Time) {
-	m := c.readMarks()
-	m.Previous = prev
-	m.ConnectedAt = connectedAt
-	c.writeMarks(m)
-}
-
 func (c *Collector) writeMarks(m marks) {
 	if c.StateDir == "" {
 		return
@@ -216,36 +180,37 @@ func (c *Collector) writeMarks(m marks) {
 	_ = os.WriteFile(c.marksPath(), b, 0o644)
 }
 
-// cachedEgress refreshes the public IP at most once per TTL so the widget does
-// not hammer an external service every few seconds.
-func (c *Collector) cachedEgress(ctx context.Context, now time.Time) (string, time.Time) {
-	m := c.readMarks()
+// A failed check invalidates the last verification, even if WireGuard is up.
+func (c *Collector) refreshEgress(ctx context.Context, now time.Time, m *marks) error {
 	ttl := c.EgressTTL
 	if ttl == 0 {
-		ttl = 60 * time.Second
+		ttl = 15 * time.Second
 	}
-	if m.EgressIP != "" && now.Sub(m.EgressAt) < ttl {
-		return m.EgressIP, m.EgressAt
+	if age := now.Sub(m.EgressAt); m.EgressIP != "" && age >= 0 && age < ttl {
+		return nil
 	}
 	ip, err := c.fetchEgress(ctx)
 	if err != nil {
-		return m.EgressIP, m.EgressAt
+		m.EgressIP, m.EgressAt = "", time.Time{}
+		return err
 	}
 	m.EgressIP, m.EgressAt = ip, now
-	c.writeMarks(m)
-	return ip, now
+	return nil
 }
 
 func (c *Collector) fetchEgress(ctx context.Context) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "curl", "-4", "-s", "--max-time", "8", "https://api.ipify.org").Output()
+	out, err := exec.CommandContext(ctx, "curl", "-q", "-4", "-fs", "--max-time", "5", "https://api.ipify.org").Output()
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
 	if err != nil {
 		return "", err
 	}
 	ip := strings.TrimSpace(string(out))
-	if ip == "" {
-		return "", fmt.Errorf("empty egress response")
+	if net.ParseIP(ip).To4() == nil {
+		return "", fmt.Errorf("invalid IPv4 response")
 	}
 	return ip, nil
 }

@@ -79,6 +79,7 @@ type Inputs struct {
 	EgressIP       string
 	EgressExpected string
 	EgressChecked  time.Time
+	EgressFailed   bool
 
 	LatencyMs         int64
 	EndpointLatencyMs int64
@@ -152,7 +153,7 @@ func Derive(in Inputs) Snapshot {
 		s.State = Connected
 	case in.Interface == "":
 		s.State = Down
-	case in.Handshake.IsZero():
+	case in.EgressFailed || in.Handshake.IsZero():
 		s.State = Degraded
 	case in.Now.Sub(in.Handshake) > HandshakeStaleAfter:
 		s.State = Degraded

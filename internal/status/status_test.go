@@ -1,11 +1,13 @@
 package status
 
 import (
+	"context"
 	"encoding/json"
 	"net"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -141,6 +143,59 @@ func TestEmptyEgressIsNotOK(t *testing.T) {
 	s := Derive(Inputs{Now: now, EgressExpected: "203.0.113.10"})
 	if s.EgressOK {
 		t.Error("unknown egress must not be reported as OK")
+	}
+}
+
+func TestFailedRefreshCannotKeepTheWidgetGreen(t *testing.T) {
+	dir := t.TempDir()
+	// Fail even with a fresh handshake, just as a DNS outage can.
+	if err := os.WriteFile(filepath.Join(dir, "curl"), []byte("#!/bin/sh\nexit 6\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wg := filepath.Join(dir, "wg")
+	script := `#!/bin/sh
+case "$*" in
+  'show interfaces') echo utun9 ;;
+  'show utun9 latest-handshakes') echo 'peer7= ` + strconv.FormatInt(time.Now().Unix(), 10) + `' ;;
+  'show utun9 transfer') echo 'peer7= 123 456' ;;
+esac`
+	if err := os.WriteFile(wg, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	c := Collector{StateDir: dir, ExpectedEgress: "127.0.0.1", WG: wg}
+	c.writeMarks(marks{Interface: "utun9", EgressIP: c.ExpectedEgress, EgressAt: time.Now().Add(-2 * time.Minute)})
+	s := c.Collect(context.Background())
+	if s.EgressOK || s.State != Degraded || s.EgressIP != "" || s.EgressCheckedAt != "" ||
+		!strings.Contains(s.LastError, "egress") || s.HandshakeAgeSeconds > 5 {
+		t.Fatalf("failed refresh reused old verification: %+v", s)
+	}
+	if c.readMarks().EgressIP != "" {
+		t.Fatal("expired egress still stored as verified")
+	}
+}
+
+func TestUnprivilegedWidgetRechecksOnInterfaceChange(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	for name, script := range map[string]string{
+		"ifconfig": `echo 'utun1: flags=8051
+    inet 10.66.0.20
+en0: flags=8863
+    inet 10.66.0.2
+utun9: flags=8051
+    inet 10.66.0.2 --> 10.66.0.2'`,
+		"curl": "exit 28",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := Collector{StateDir: dir, ExpectedEgress: "127.0.0.1", WG: filepath.Join(dir, "missing-wg")}
+	c.writeMarks(marks{Interface: "utun2", EgressIP: c.ExpectedEgress, EgressAt: time.Now()})
+	s := c.Collect(context.Background())
+	if s.Interface != "utun9" || s.State != Degraded || s.EgressOK {
+		t.Fatalf("new tunnel inherited the last tunnel's success: %+v", s)
 	}
 }
 
