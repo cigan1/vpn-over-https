@@ -138,9 +138,7 @@ func write(t *testing.T, path, body string) {
 	}
 }
 
-// DNS is pinned to the gateway, so it leaves directly. A guard that blocks
-// everything outside the tunnel would block the resolvers and take name
-// resolution down with it.
+// Only explicit resolver exceptions should permit DNS outside the tunnel.
 func TestResolversArePermitted(t *testing.T) {
 	out, err := Render(Config{
 		TunnelIface: "utun11",

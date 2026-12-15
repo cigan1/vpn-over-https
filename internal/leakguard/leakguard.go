@@ -23,9 +23,8 @@ type Config struct {
 	// BlockIPv6 drops all IPv6 egress. The reference gateway has no IPv6
 	// path, so carrying ::/0 blackholes it and omitting it leaks it.
 	BlockIPv6 bool
-	// Resolvers are hostnames' lifeline. When DNS is pinned to the physical
-	// gateway it leaves directly, so a guard that blocks everything except the
-	// tunnel also blocks name resolution and takes the network down with it.
+	// Resolvers explicitly allow out-of-tunnel DNS for manual rulesets.
+	// The macOS client sends DNS over the tunnel and leaves this empty.
 	Resolvers []string
 	// AllowLAN keeps local subnets and link-local reachable. Without it a kill
 	// switch silently breaks printers, AirDrop and SSH to a machine on the same

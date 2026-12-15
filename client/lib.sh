@@ -11,6 +11,7 @@ CONF="$VPN_DIR/macbook.conf"
 STATE_DIR="$VPN_DIR/state"
 PIDFILE="$STATE_DIR/wstunnel.pid"
 DNS_SNAPSHOT="$STATE_DIR/dns.json"
+DNS_ROUTES="$STATE_DIR/dnsroutes"
 IPV6_SNAPSHOT="$STATE_DIR/ipv6.tsv"
 # Deployment identity. Kept in ~/.vpn-over-https/config so this repository
 # carries nobody's domain or address. See config.example.
@@ -64,8 +65,9 @@ vpn_iface() {
 # healthy tunnel - which is exactly how a working connection got torn down.
 vpn_received() {
   if [ -x "$VPNCTL" ]; then
-    "$VPNCTL" wgstat --iface "$1" 2>/dev/null | sed -n 's/^received=\([0-9]*\).*/\1/p'
-    return 0
+    # Older clients reject key-prefixed handshakes and emit no counters.
+    received=$("$VPNCTL" wgstat --iface "$1" 2>/dev/null | sed -n 's/^received=\([0-9]*\).*/\1/p')
+    if [ -n "$received" ]; then echo "$received"; return 0; fi
   fi
   # Fallback: each line is "key<TAB>rx<TAB>tx"; sum across peers.
   "$WG" show "$1" transfer 2>/dev/null |
@@ -81,6 +83,62 @@ services_file() {
 
 ipv6_mode() {
   networksetup -getinfo "$1" 2>/dev/null | awk -F': ' '/^IPv6:/{print tolower($2)}'
+}
+
+valid_ipv4() {
+  printf '%s\n' "$1" | awk -F. '
+    NR != 1 || NF != 4 {exit 1}
+    {for (i=1; i<=4; i++) if ($i !~ /^(0|[1-9][0-9]?[0-9]?)$/ || $i > 255) exit 1}'
+}
+
+system_resolvers() {
+  scutil --dns 2>/dev/null | awk '$1 ~ /^nameserver\[[0-9]+\]$/ && $2==":" {print $3}' | sort -u
+}
+
+# Keep current resolvers reachable only while WireGuard bootstraps. A failed
+# add (particularly EEXIST) does not make another process's route ours.
+pin_bootstrap_dns() {
+  [ ! -s "$DNS_ROUTES" ] || return 1
+  for ns in $(system_resolvers); do
+    valid_ipv4 "$ns" || continue
+    [ "$ns" != "$EXPECTED_IP" ] || continue
+    case "$ns" in 127.*) continue ;; esac
+    before=$("$ROUTE" -n get "$ns" 2>/dev/null) || continue
+    if printf '%s\n' "$before" | grep -q 'flags:.*HOST'; then continue; fi
+    if "$ROUTE" -n add -inet -host "$ns" -gateway "$1" >/dev/null 2>&1; then
+      printf '%s\n' "$ns" >> "$DNS_ROUTES" || {
+        "$ROUTE" -n delete -inet -host "$ns" -gateway "$1" >/dev/null 2>&1 || true
+        return 1
+      }
+    fi
+  done
+}
+
+# Existing clients also use the one-IP-per-line file. Never remove a default,
+# connected subnet, endpoint or replacement route after a network change.
+release_dns_routes() {
+  removed_dns=""
+  [ -s "$DNS_ROUTES" ] || return 0
+  dns_gateway=$(cat "$STATE_DIR/gateway") || return 1
+  valid_ipv4 "$dns_gateway" || return 1
+  while IFS= read -r ns; do
+    valid_ipv4 "$ns" || return 1
+    [ "$ns" != "$EXPECTED_IP" ] || continue
+    case "$ns" in 127.*) continue ;; esac
+    current=$("$ROUTE" -n get "$ns" 2>/dev/null) || return 1
+    if printf '%s\n' "$current" | awk -v ip="$ns" -v gw="$dns_gateway" '
+      $1=="destination:" && $2==ip {exact=1}
+      $1=="gateway:" && $2==gw {gateway=1}
+      $1=="flags:" && /HOST/ && /STATIC/ {host=1}
+      END {exit !(exact && gateway && host)}'; then
+      "$ROUTE" -n delete -inet -host "$ns" -gateway "$dns_gateway" >/dev/null || return 1
+      removed_dns="$removed_dns $ns"
+    fi
+  done < "$DNS_ROUTES"
+}
+
+cleanup_dns_routes() {
+  release_dns_routes && rm -f "$DNS_ROUTES"
 }
 
 # teardown_now restores the host. Used by the down path and by every failure
@@ -107,16 +165,6 @@ teardown_now() {
         echo "warning: DNS did not restore; run: sudo $VPNCTL dns restore --in $DNS_SNAPSHOT" >&2
     fi
 
-    # Resolver routes were pinned for the tunnel's lifetime; drop them so DNS
-    # follows host routing again. Done here, not in the down script, so a
-    # failed bring-up cleans up too.
-    if [ -f "$STATE_DIR/dnsroutes" ]; then
-      while IFS= read -r ns; do
-        [ -n "$ns" ] && /sbin/route -n delete -inet "$ns" >/dev/null 2>&1 || true
-      done < "$STATE_DIR/dnsroutes"
-      rm -f "$STATE_DIR/dnsroutes"
-    fi
-
     # The host is restored, so the next run must capture fresh state rather
     # than inheriting this run's values.
     rm -f "$IPV6_SNAPSHOT"
@@ -130,6 +178,8 @@ teardown_now() {
     pkill -x wstunnel 2>/dev/null || true
     rm -f "$DNS_SNAPSHOT" "$IPV6_SNAPSHOT"
   fi
+  cleanup_dns_routes || echo "warning: could not remove bootstrap DNS routes; see $DNS_ROUTES" >&2
+  flush_dns
 }
 
 # macOS caches a failed lookup and keeps answering from that cache long after
@@ -144,14 +194,73 @@ flush_dns() {
 # `wg-quick up` is what broke resolution, because the resolver was switched to
 # an address the tunnel could not yet reach.
 set_tunnel_dns() {
-  [ -f "$STATE_DIR/services.txt" ] || return 0
+  [ -s "$STATE_DIR/services.txt" ] || return 1
   while IFS= read -r s; do
     [ -n "$s" ] || continue
-    networksetup -setdnsservers "$s" "$TUNNEL_DNS" 2>/dev/null || true
+    networksetup -setdnsservers "$s" "$TUNNEL_DNS" || return 1
   done < "$STATE_DIR/services.txt"
   flush_dns
 }
 
-dns_resolves() {
-  dscacheutil -q host -a name api.ipify.org 2>/dev/null | grep -q "ip_address"
+# A cached host lookup is not evidence that a resolver can answer through
+# WireGuard. Check routing before sending a question, then bypass the cache.
+probe_tunnel_dns() {
+  dns_iface=$("$ROUTE" -n get "$TUNNEL_DNS" 2>/dev/null | awk '/interface:/{print $2}')
+  if [ "$dns_iface" != "$1" ]; then
+    echo "DNS route for $TUNNEL_DNS uses ${dns_iface:-no interface}, expected $1" >&2
+    return 1
+  fi
+  if ! dig -4 +short +tries=2 +time=3 "@$TUNNEL_DNS" api.ipify.org A |
+       grep -Eq '^([0-9]+\.){3}[0-9]+$'; then
+    echo "DNS: no answer from $TUNNEL_DNS on $1" >&2
+    return 1
+  fi
+  # Cloudflare can also tell us which public IP the DNS query came from.
+  case "$TUNNEL_DNS" in
+    1.1.1.1|1.0.0.1)
+      source_ip=$(dig -4 +short +tries=2 +time=2 "@$TUNNEL_DNS" whoami.cloudflare CH TXT |
+                  sed -n 's/^"\([0-9.]*\)"$/\1/p')
+      if [ -n "$source_ip" ] && [ "$source_ip" != "$EXPECTED_IP" ]; then
+        echo "DNS: resolver sees a different public IP than the VPN exit" >&2
+        return 1
+      fi
+      [ -z "$source_ip" ] || echo "dns: Cloudflare confirmed the VPN exit IP"
+      ;;
+  esac
 }
+
+verify_system_dns() {
+  for attempt in 1 2 3; do
+    [ "$(system_resolvers)" = "$TUNNEL_DNS" ] && return 0
+    [ "$attempt" -eq 3 ] || sleep 1
+  done
+  echo "DNS: macOS is not using $TUNNEL_DNS exclusively" >&2
+  return 1
+}
+
+activate_tunnel_dns() {
+  cleanup_dns_routes && probe_tunnel_dns "$1" && set_tunnel_dns && verify_system_dns
+}
+
+# Repair a session started by an older client without touching its interface,
+# DNS settings or restore snapshots. Roll back only the routes removed here.
+fix_live_dns() (
+  verify_system_dns || exit 1
+  removed_dns=""
+  trap '
+    for ns in $removed_dns; do
+      "$ROUTE" -n add -inet -host "$ns" -gateway "$dns_gateway" >/dev/null ||
+        echo "warning: could not restore the route to $ns" >&2
+    done
+    flush_dns
+  ' EXIT
+  trap 'exit 1' HUP INT TERM
+  release_dns_routes || exit 1
+  flush_dns
+  probe_tunnel_dns "$1" && verify_system_dns || exit 1
+  observed=$(curl -q -4 -fsS --noproxy '*' --max-time 12 https://api.ipify.org) || exit 1
+  [ "$observed" = "$EXPECTED_IP" ] || exit 1
+  rm -f "$DNS_ROUTES" || exit 1
+  trap - EXIT HUP INT TERM
+  echo "OK - DNS ($TUNNEL_DNS) via $1 and VPN IPv4 egress verified"
+)

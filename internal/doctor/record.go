@@ -103,7 +103,8 @@ func (r Recorder) sample(parent context.Context, w io.Writer, baseline string) (
 
 	local, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	routes := []string{"default", r.ExpectedIP, "127.0.0.1", r.TunnelDNS, "8.8.8.8", "208.67.222.222"}
+	// Avoid common DNS servers: they may have more specific bootstrap routes.
+	routes := []string{"default", r.ExpectedIP, "127.0.0.1", r.TunnelDNS, "66.0.0.1", "151.101.1.69"}
 	var wg sync.WaitGroup
 	for i, target := range routes {
 		async(&wg, func() { routes[i] = r.route(local, target) })

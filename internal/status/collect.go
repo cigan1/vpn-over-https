@@ -76,7 +76,12 @@ func (c *Collector) Collect(ctx context.Context) Snapshot {
 		wg.Wait()
 	}
 
-	return Derive(in)
+	s := Derive(in)
+	if iface != "" && s.EgressOK && !s.Protection.DNSOverridden {
+		s.State = Degraded
+		s.LastError = "DNS route through " + iface + " not verified"
+	}
+	return s
 }
 
 // readWireGuard finds the interface carrying our client key.
@@ -218,7 +223,6 @@ func (c *Collector) fetchEgress(ctx context.Context) (string, error) {
 // readProtection reports what the client believes is enforced.
 func (c *Collector) readProtection(ctx context.Context, iface string) Protection {
 	var p Protection
-	// Both networksetup calls cost ~110ms each and are independent.
 	var wg sync.WaitGroup
 	wg.Add(3)
 	go func() {
@@ -244,12 +248,47 @@ func (c *Collector) readProtection(ctx context.Context, iface string) Protection
 	}()
 	go func() {
 		defer wg.Done()
-		if out, err := exec.CommandContext(ctx, "networksetup", "-getdnsservers", "Wi-Fi").Output(); err == nil {
-			p.DNSOverridden = strings.Contains(string(out), "1.1.1.1")
-		}
+		p.DNSOverridden = dnsViaTunnel(ctx, iface)
 	}()
 	wg.Wait()
 	return p
+}
+
+// A configured DNS address alone is not evidence: a host route via Wi-Fi
+// takes priority over both WireGuard split defaults. The client installs a
+// single resolver across services, possibly repeated in scoped sections.
+func dnsViaTunnel(ctx context.Context, iface string) bool {
+	if iface == "" {
+		return false
+	}
+	dns, err := exec.CommandContext(ctx, "scutil", "--dns").Output()
+	if err != nil {
+		return false
+	}
+	var resolver string
+	for _, line := range strings.Split(string(dns), "\n") {
+		f := strings.Fields(line)
+		if len(f) != 3 || !strings.HasPrefix(f[0], "nameserver[") {
+			continue
+		}
+		if net.ParseIP(f[2]).To4() == nil || (resolver != "" && resolver != f[2]) {
+			return false
+		}
+		resolver = f[2]
+	}
+	if resolver == "" {
+		return false
+	}
+	out, err := exec.CommandContext(ctx, "route", "-n", "get", resolver).Output()
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if f := strings.Fields(line); len(f) == 2 && f[0] == "interface:" {
+			return f[1] == iface
+		}
+	}
+	return false
 }
 
 // tcpLatency times a TCP handshake to host:port.
