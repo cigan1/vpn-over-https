@@ -13,6 +13,10 @@ set -u
 . "$(dirname "$0")/lib.sh"
 need_root
 
+# Stop the network watch before anything moves, so it cannot start a second
+# teardown alongside this one.
+stop_netwatch
+
 # Flush the guard first: while it is armed, a half-torn-down routing table is
 # exactly when a block-all is most likely to strand the machine.
 "$VPNCTL" leakguard disable --state "$STATE_DIR" >/dev/null 2>&1 || true
@@ -31,12 +35,7 @@ flush_dns
 if /sbin/route -n get default >/dev/null 2>&1; then
   echo "default route: $(/sbin/route -n get default | awk '/interface:/{print $2}')"
 fi
-if curl -4 -s --max-time 8 https://api.ipify.org >/dev/null 2>&1; then
-  echo "IPv4: restored"
-else
-  echo "IPv4: STILL BROKEN - default route missing or blackholed" >&2
-  exit 1
-fi
+wait_for_ipv4 || exit 1
 
 if [ -f "$STATE_DIR/services.txt" ]; then
   while IFS= read -r s; do

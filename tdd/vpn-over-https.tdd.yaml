@@ -3,7 +3,7 @@ feature: vpn-over-https
 title: VPN over HTTPS gateway
 source:
   prd: docs/prd/vpn-over-https.md
-  prd_sha256: "608f05978c0788eb14fcedd10df340398cb5dbecd750617f185fa825859e0f72"
+  prd_sha256: "75026d5f86441b09a2a32974eafbf7eec5f29d04522e0b90f9c7d18630c9b8ae"
 defaults:
   priority: P1
 non_goals:
@@ -1022,9 +1022,246 @@ requirements:
         red_verified: 2026-12-03
         tags: [cli, install]
 
+  - id: REQ-025
+    text: "When the Mac leaves the network the tunnel was built on, the client disconnects and restores the host instead of leaving every packet in a tunnel that cannot reach the server."
+    priority: P0
+    prd_ref: "§8 R-013"
+    scenarios:
+      - id: SC-025-a
+        mutation_verified: "2026-12-15"
+        red_verified: "2026-12-15"
+        level: unit
+        title: Real macOS route output is read into interface and gateway
+        given: the route -n get output captured on the Mac for the default route and for a server route inside utun6
+        when: ParseRoute reads each
+        then: the default reads en0@10.165.192.1, the server route reads utun6 with no gateway, and a failed lookup reads as no route
+        oracle: 'ParseRoute(default) == {en0 10.165.192.1}; ParseRoute(endpoint) == {utun6 ""}; ParseRoute(not in table) == zero Route'
+        status: green
+        test_ref: internal/netwatch/netwatch_test.go::TestParseRouteReadsMacOutput
+        tags: [client, netwatch]
+      - id: SC-025-b
+        mutation_verified: "2026-12-15"
+        red_verified: "2026-12-15"
+        level: unit
+        title: Joining another network is a move
+        given: a tunnel built on en0@10.165.192.1
+        when: the default route reads en0@10.205.82.213, or en7 with the same gateway
+        then: the verdict is Moved and the reason says the network changed
+        oracle: 'Judge returns Moved with a reason containing "network changed" for both samples'
+        status: green
+        test_ref: internal/netwatch/netwatch_test.go::TestNetworkSwitchIsAMove
+        tags: [client, netwatch]
+      - id: SC-025-c
+        mutation_verified: "2026-12-15"
+        red_verified: "2026-12-15"
+        level: unit
+        title: A server route that left the gateway is a move
+        given: a tunnel built on en0@10.165.192.1 and a new network with the same gateway address
+        when: the default route is unchanged but the server route now reads utun6
+        then: the verdict is Moved and the reason names utun6
+        oracle: 'Judge returns Moved with a reason containing "utun6"'
+        status: green
+        test_ref: internal/netwatch/netwatch_test.go::TestServerRouteLeavingTheGatewayIsAMove
+        tags: [client, netwatch]
+      - id: SC-025-d
+        mutation_verified: "2026-12-15"
+        red_verified: "2026-12-15"
+        level: unit
+        title: No default route waits instead of disconnecting
+        given: a tunnel built on en0@10.165.192.1
+        when: the default route lookup finds nothing
+        then: the verdict is Offline, and an unchanged path is Steady
+        oracle: 'Judge(no default) == Offline and Judge(unchanged) == Steady'
+        status: green
+        test_ref: internal/netwatch/netwatch_test.go::TestNoDefaultRouteWaits
+        negative: true
+        tags: [client, netwatch]
+      - id: SC-025-e
+        mutation_verified: "2026-12-15"
+        red_verified: "2026-12-15"
+        level: unit
+        title: One mid-switch reading does not end the tunnel
+        given: a watcher needing 3 moved readings
+        when: it reads moved, moved, steady, moved, moved, steady
+        then: it never asks to disconnect
+        oracle: 'Wait returns "" when the context is cancelled after 12 checks'
+        doubles: route readings played back from a list; no real routing table
+        status: green
+        test_ref: internal/netwatch/netwatch_test.go::TestOneMovedReadingDoesNotDisconnect
+        negative: true
+        tags: [client, netwatch]
+      - id: SC-025-f
+        mutation_verified: "2026-12-15"
+        red_verified: "2026-12-15"
+        level: unit
+        title: A move that persists disconnects across an outage
+        given: a watcher needing 3 moved readings
+        when: it reads moved, offline, moved, moved
+        then: it asks to disconnect, naming the new gateway
+        oracle: 'Wait returns a reason containing 10.205.82.213'
+        doubles: route readings played back from a list; no real routing table
+        status: green
+        test_ref: internal/netwatch/netwatch_test.go::TestPersistentMoveDisconnects
+        tags: [client, netwatch]
+      - id: SC-025-g
+        mutation_verified: "2026-12-15"
+        red_verified: "2026-12-15"
+        level: unit
+        title: A watcher that outlived its session does nothing
+        given: a watcher whose session check reports the session ended
+        when: the routes read moved
+        then: it returns without disconnecting and without sampling routes
+        oracle: 'Wait returns "" and the sampler was never called'
+        doubles: route readings played back from a list; no real routing table
+        status: green
+        test_ref: internal/netwatch/netwatch_test.go::TestWatcherStopsWhenTheSessionEnds
+        negative: true
+        tags: [client, netwatch]
+      - id: SC-025-n
+        mutation_verified: "2026-12-15"
+        red_verified: "2026-12-15"
+        level: unit
+        title: Offline readings do not count toward a move
+        given: a watcher needing 3 moved readings
+        when: it reads moved, offline, offline, moved, then steady
+        then: it never asks to disconnect
+        oracle: 'Wait returns "" when the context is cancelled after 8 checks'
+        doubles: route readings played back from a list; no real routing table
+        status: green
+        test_ref: internal/netwatch/netwatch_test.go::TestOfflineReadingsDoNotConfirmAMove
+        negative: true
+        tags: [client, netwatch]
+      - id: SC-025-o
+        mutation_verified: "2026-12-15"
+        red_verified: "2026-12-15"
+        level: unit
+        title: A switch between networks that share a gateway address is a move
+        given: a tunnel built on en0 via 192.168.1.1 from 192.168.1.23
+        when: en0 now holds 192.168.1.57 while the default and server routes still read en0 via 192.168.1.1
+        then: the verdict is Moved and the reason names the new and the original address; keeping the original address beside a new one stays Steady; no default route stays Offline; a base with no recorded address skips the check
+        oracle: 'Judge returns Moved with a reason containing 192.168.1.57 and 192.168.1.23; Steady when 192.168.1.23 is still held; Offline with no default route; Steady when the base has no addresses'
+        doubles: samples built in the test; no real routing table
+        status: green
+        test_ref: internal/netwatch/netwatch_test.go::TestSameGatewayNewAddressIsAMove
+        tags: [client, netwatch]
+      - id: SC-025-p
+        mutation_verified: "2026-12-15"
+        red_verified: "2026-12-15"
+        level: unit
+        title: Only ordinary IPv4 addresses count as the tunnel's source
+        given: an interface holding 192.168.1.23/24, 169.254.10.2/16, fe80::1/64 and 2001:db8::7/64
+        when: the watcher reads which addresses the transport could be leaving from
+        then: only 192.168.1.23 is kept, a missing interface has none, and the host's loopback interface reports 127.0.0.1
+        oracle: 'usableIPv4 == [192.168.1.23]; InterfaceAddrs("nosuch99") == nil; InterfaceAddrs(loopback) contains 127.0.0.1'
+        doubles: net.IPNet values built in the test, and the host's real loopback interface
+        status: green
+        test_ref: internal/netwatch/netwatch_test.go::TestInterfaceAddrsKeepsUsableIPv4
+        tags: [client, netwatch]
+      - id: SC-025-h
+        mutation_verified: "2026-12-15"
+        red_verified: "2026-12-15"
+        level: integration
+        title: Teardown stops the watcher the pidfile names
+        given: a running process whose command line is vpnctl netwatch, named in netwatch.pid
+        when: stop_netwatch runs
+        then: the process exits and the pidfile is removed
+        oracle: 'the process exits within 5s and netwatch.pid does not exist'
+        doubles: an executable named vpnctl that loops on sleep
+        status: green
+        test_ref: internal/compliance/netwatch_test.go::TestStopNetwatchStopsTheWatcher
+        tags: [client, netwatch]
+      - id: SC-025-i
+        mutation_verified: "2026-12-15"
+        red_verified: "2026-12-15"
+        level: integration
+        title: A reused pid is not killed
+        given: netwatch.pid names a sleep process that is not a watcher
+        when: stop_netwatch runs
+        then: the process keeps running and the stale pidfile is removed
+        oracle: 'the process has not exited 500ms later and netwatch.pid does not exist'
+        status: green
+        test_ref: internal/compliance/netwatch_test.go::TestStopNetwatchSparesAnUnrelatedProcess
+        negative: true
+        tags: [client, netwatch]
+      - id: SC-025-j
+        mutation_verified: "2026-12-15"
+        red_verified: "2026-12-15"
+        level: integration
+        title: The down script does not stop the watcher that started it
+        given: a watcher named in netwatch.pid that runs the teardown as its child
+        when: the child runs stop_netwatch
+        then: the watcher survives to finish
+        oracle: 'the watcher exits 0 and prints "survived"'
+        doubles: an executable named vpnctl standing in for the watcher
+        status: green
+        test_ref: internal/compliance/netwatch_test.go::TestStopNetwatchSparesItsParent
+        negative: true
+        tags: [client, netwatch]
+      - id: SC-025-m
+        red_verified: "2026-12-15"
+        level: unit
+        title: The watch is wired after egress is proven and stopped by every teardown
+        given: client/vpn-up.sh and client/lib.sh
+        when: they are read
+        then: vpn-up.sh starts the watch after the OK line and stops an old one only after refusing a live tunnel; teardown_now stops it before anything else
+        oracle: 'index(start_netwatch) > index(OK line); index(stop_netwatch) > index(already up); stop_netwatch precedes vpn_iface in teardown_now'
+        status: green
+        test_ref: internal/compliance/netwatch_test.go::TestNetworkWatchIsWiredIntoUpAndDown
+        tags: [client, netwatch]
+
+  - id: REQ-026
+    text: "After a teardown the IPv4 check allows a network that is still joining, and a failure names whether the route, DNS or HTTPS is missing."
+    priority: P1
+    prd_ref: "§8 R-013"
+    scenarios:
+      - id: SC-026-a
+        mutation_verified: "2026-12-15"
+        red_verified: "2026-12-15"
+        level: integration
+        title: A network that is still joining gets more than one attempt
+        given: curl fails twice and then succeeds
+        when: wait_for_ipv4 runs
+        then: it reports IPv4 restored and succeeds
+        oracle: 'exit 0 and output contains "IPv4: restored"'
+        doubles: curl, sleep and route(8) replaced
+        status: green
+        test_ref: internal/compliance/netwatch_test.go::TestIPv4CheckWaitsForAJoiningNetwork
+        tags: [client, teardown]
+      - id: SC-026-b
+        mutation_verified: "2026-12-15"
+        red_verified: "2026-12-15"
+        level: integration
+        title: A failed check names the missing part
+        given: curl never succeeds
+        when: wait_for_ipv4 runs with no default route, with no DNS answer, and with both present
+        then: it fails and says no default route, DNS lookups fail, or HTTPS does not connect
+        oracle: 'non-zero exit and output contains the matching phrase for each case'
+        doubles: curl, sleep, dscacheutil and route(8) replaced
+        status: green
+        test_ref: internal/compliance/netwatch_test.go::TestIPv4CheckNamesWhatIsMissing
+        negative: true
+        tags: [client, teardown]
+      - id: SC-026-c
+        mutation_verified: "2026-12-15"
+        red_verified: "2026-12-15"
+        level: integration
+        title: The check pauses between attempts
+        given: curl fails at once on every attempt, as it does while the new network has no route
+        when: wait_for_ipv4 runs
+        then: it pauses after the first and second attempts and not after the last, so a joining network gets time rather than three instant failures
+        oracle: 'the recorded pauses are exactly "after 1,after 2"'
+        doubles: curl, sleep, dscacheutil and route(8) replaced; sleep records when it was called
+        status: green
+        test_ref: internal/compliance/netwatch_test.go::TestIPv4CheckWaitsBetweenAttempts
+        tags: [client, teardown]
+
 open_questions:
   - id: OQ-001
     text: The PRD does not state the maximum retry count before the loop reports failed; A-008 gives a schedule but no terminal attempt count. The artifact assumes 8 attempts before reporting failed and continuing at 300 second intervals.
     blocks: [REQ-010]
     resolved: true
     resolution: Resolved by A-008 plus the reconnect story in §5, which requires both a failed report and continued retries. Implementations must expose the count as a constant so it can be tuned without a test rewrite.
+  - id: OQ-002
+    text: "Should the network watch's log (state/netwatch.log, which the failure notification points the user to) promise a line for each change of verdict? It writes one today, but no requirement says so. The three mutants in internal/netwatch Watcher.Wait that change only which log lines are written are excluded from the REQ-025 mutation gate until this is answered."
+    blocks: []
+    resolved: false

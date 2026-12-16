@@ -13,6 +13,8 @@ PIDFILE="$STATE_DIR/wstunnel.pid"
 DNS_SNAPSHOT="$STATE_DIR/dns.json"
 DNS_ROUTES="$STATE_DIR/dnsroutes"
 IPV6_SNAPSHOT="$STATE_DIR/ipv6.tsv"
+NETWATCH_PID="$STATE_DIR/netwatch.pid"
+NETWATCH_LOG="$STATE_DIR/netwatch.log"
 # Deployment identity. Kept in ~/.vpn-over-https/config so this repository
 # carries nobody's domain or address. See config.example.
 CONFIG_FILE="$VPN_DIR/config"
@@ -141,9 +143,66 @@ cleanup_dns_routes() {
   release_dns_routes && rm -f "$DNS_ROUTES"
 }
 
+# start_netwatch IFACE GATEWAY disconnects the VPN when the Mac leaves the
+# network the tunnel was built on. Left up, the tunnel's /1 routes outlive that
+# network: after a Wi-Fi switch every packet goes into a transport that can no
+# longer reach the server, and nothing loads until vpn-down.sh runs.
+start_netwatch() {
+  stop_netwatch
+  "$VPNCTL" netwatch --state "$STATE_DIR" --endpoint "$EXPECTED_IP" \
+    --iface "$1" --gateway "$2" </dev/null >"$NETWATCH_LOG" 2>&1 &
+  echo $! > "$NETWATCH_PID"
+  sleep 1
+  if kill -0 "$(cat "$NETWATCH_PID")" 2>/dev/null; then
+    echo "network watch: disconnects if this Mac leaves $1 via $2"
+    return 0
+  fi
+  rm -f "$NETWATCH_PID"
+  echo "warning: network watch did not start; a network change will leave the tunnel dead" >&2
+  tail -3 "$NETWATCH_LOG" >&2
+  return 1
+}
+
+# stop_netwatch stops the watcher the pidfile names, but only if that pid is
+# still a watcher: a recycled pid must not be killed. The watcher gives up its
+# pidfile before it runs vpn-down.sh, and never stops itself through its child.
+stop_netwatch() {
+  nw_pid=$(cat "$NETWATCH_PID" 2>/dev/null)
+  rm -f "$NETWATCH_PID"
+  case "$nw_pid" in ''|*[!0-9]*) return ;; esac
+  [ "$nw_pid" != "$PPID" ] || return
+  if ps -p "$nw_pid" -o command= 2>/dev/null | grep -q 'vpnctl netwatch'; then
+    kill "$nw_pid" 2>/dev/null
+  fi
+}
+
+# wait_for_ipv4 reports whether plain IPv4 works after a teardown. A Wi-Fi
+# switch can leave the new network still joining when the routes are already
+# back, and one eight-second probe then calls a healthy host broken. Give it
+# about half a minute, and say which part is missing if it never answers.
+wait_for_ipv4() {
+  for attempt in 1 2 3; do
+    if curl -4 -s --max-time 8 https://api.ipify.org >/dev/null 2>&1; then
+      echo "IPv4: restored"
+      return 0
+    fi
+    [ "$attempt" -eq 3 ] || sleep 3
+  done
+  if ! "$ROUTE" -n get default >/dev/null 2>&1; then
+    echo "IPv4: no default route; the network may still be joining. Run this again once Wi-Fi is connected." >&2
+  elif ! dscacheutil -q host -a name api.ipify.org 2>/dev/null | grep -q '^ip_address'; then
+    echo "IPv4: STILL BROKEN - the default route is up, but DNS lookups fail" >&2
+  else
+    echo "IPv4: STILL BROKEN - the default route is up, but HTTPS does not connect" >&2
+  fi
+  return 1
+}
+
 # teardown_now restores the host. Used by the down path and by every failure
 # path in the up script, so a failed start cannot leave DNS or IPv6 altered.
 teardown_now() {
+  # A watcher left running would tear down the next session.
+  stop_netwatch
   iface=$(vpn_iface 2>/dev/null || true)
   if [ -x "$VPNCTL" ]; then
     if [ -n "${iface:-}" ]; then

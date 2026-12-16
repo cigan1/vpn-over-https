@@ -8,6 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Switching Wi-Fi networks no longer leaves the Mac offline behind a dead
+  tunnel. `vpn-up.sh` starts a network watch that disconnects the VPN, restores
+  the host and posts a notification once the Mac is on another network,
+  including one that uses the same gateway address. It stays off while the kill
+  switch is armed.
+- `vpn-down.sh` gives a network that is still joining about half a minute
+  before reporting IPv4 as broken, and says whether the default route, DNS or
+  HTTPS is the missing part.
 - `vpnctl up` and `down` now find the client scripts when `vpnctl` is started
   through a symlink such as `/usr/local/bin/vpnctl`.
 - The human-readable transfer parser rejects `NaN`, `Inf`, negative and
@@ -15,6 +23,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `vpnctl netwatch`, the network watch that `vpn-up.sh` starts.
 - Go fuzz targets for the WireGuard status parsers.
 - README install steps for the client scripts and the CLI, and status badges.
 - A disclosure process and direct advisory link in `SECURITY.md`.
