@@ -80,6 +80,20 @@ Four design notes that are not obvious and cost real debugging time:
   HTTPS egress after the switch. If these checks fail, it tears down the VPN.
   The transport dials the pinned IP with the configured TLS name and HTTP Host
   so reconnects do not need DNS through a broken tunnel.
+- **Changing networks disconnects the VPN.** The tunnel's `/1` routes outlive
+  the network they were built on. After a Wi-Fi switch the transport's source
+  address is gone and the server route still names the old gateway, so every
+  packet goes into a tunnel that cannot reach the server and nothing loads.
+  `vpn-up.sh` therefore starts `vpnctl netwatch`, which reads the default route,
+  the server route and the Mac's addresses on that interface every two seconds.
+  Once a route has left the network the tunnel was built on, or the address the
+  tunnel started from is gone, for three readings, it runs `vpn-down.sh` and
+  posts a notification. The address check catches a switch between two networks
+  that use the same gateway address, which most home routers do. Plugging in
+  Ethernet while Wi-Fi stays up also moves the default route, so that
+  disconnects too. Traffic then leaves directly until you reconnect. While
+  the kill switch is armed the watch stays off, so leaving the network keeps
+  traffic blocked instead. The watch logs to `state/netwatch.log`.
 - The Caddy matcher must be **path only**. Adding `header Connection *Upgrade*` conditions
   silently returns 404 to `wstunnel`'s upgrade.
 - `wg-quick` sets DNS on every network service and does not restore it on `wg-quick down`;
@@ -196,9 +210,10 @@ each service's setting afterwards.
 | ACME over `tls-alpn-01` with port 80 closed | Working, verified |
 | Probe resistance (`404` on the secret path) | Working, verified |
 | Full-tunnel IPv4 egress from macOS | Working, verified |
-| `vpnctl` CLI (Go) | `up`, `down`, `status`, `record`, `peer`, `render`, `dns`, `teardown`, `leakguard`, `ruleset`, `wgstat`, `version`; unit tested |
+| `vpnctl` CLI (Go) | `up`, `down`, `status`, `record`, `peer`, `render`, `dns`, `teardown`, `netwatch`, `leakguard`, `ruleset`, `wgstat`, `version`; unit tested |
 | DNS snapshot and exact restore | Implemented and tested |
 | Teardown that cannot strand the host | Implemented, unit tested, mutation checked |
+| Disconnect on a network change | Implemented; unit tested and mutation checked against real route output, and run end to end as root in a Linux container with a scripted routing table; not yet observed through a live Wi-Fi switch |
 | IPv6 leak | Blocked by disabling IPv6 per service while up (and by pf when the guard is armed) |
 | pf leak guard | **Off by default and experimental.** The ruleset is generated and tested, but arming it has failed repeatedly under a live tunnel; `KILL_SWITCH=1` opts in |
 | DNS and IPv6 restored exactly, verified by read-back | Working, verified on a real Mac |

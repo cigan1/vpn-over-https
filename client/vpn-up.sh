@@ -40,6 +40,9 @@ if IFACE=$(vpn_iface); then
   die "a tunnel is already up on $IFACE; run vpn-down.sh first"
 fi
 [ ! -s "$DNS_ROUTES" ] || die "resolver routes left by a previous run; run vpn-down.sh first"
+# A watcher left by an earlier session judges this one by the old network and
+# could tear it down halfway through bring-up.
+stop_netwatch
 
 # --- 1. snapshot host state ------------------------------------------------
 services_file "$STATE_DIR/services.txt"
@@ -56,9 +59,13 @@ else
   "$VPNCTL" "$@" || die "could not snapshot DNS"
 fi
 
-GW=$(route -n get default | awk '/gateway:/{print $2}')
+# Read gateway and interface from one lookup: the network watch compares both.
+DEFAULT_ROUTE=$("$ROUTE" -n get default 2>/dev/null)
+GW=$(printf '%s\n' "$DEFAULT_ROUTE" | awk '/gateway:/{print $2}')
+PHYS_IFACE=$(printf '%s\n' "$DEFAULT_ROUTE" | awk '/interface:/{print $2}')
 valid_ipv4 "$GW" || die "no default IPv4 gateway found"
-echo "physical gateway: $GW"
+[ -n "$PHYS_IFACE" ] || die "no interface on the default route"
+echo "physical gateway: $GW on $PHYS_IFACE"
 echo "$GW" > "$STATE_DIR/gateway" || die "cannot save the physical gateway"
 
 [ -f "$IPV6_SNAPSHOT" ] || : > "$IPV6_SNAPSHOT"
@@ -201,6 +208,7 @@ fi
 # everything into it, so a dead transport blackholes rather than leaks. The guard
 # only closes the narrower window where the interface is gone but the host is
 # still online.
+GUARD_ARMED=0
 if [ "${KILL_SWITCH:-0}" = "1" ]; then
   # DNS already uses the tunnel. Do not punch a separate physical port-53 hole.
   if "$VPNCTL" leakguard enable --iface "$IFACE" --endpoint "$EXPECTED_IP" --state "$STATE_DIR"; then
@@ -218,6 +226,7 @@ if [ "${KILL_SWITCH:-0}" = "1" ]; then
     done
     if [ "$AFTER" = "$EXPECTED_IP" ]; then
       echo "kill switch: armed"
+      GUARD_ARMED=1
     else
       # The tunnel was working before the guard was armed, so flush the guard
       # and leave the tunnel up: losing a working connection to a failed
@@ -232,6 +241,15 @@ fi
 
 echo "egress: $EGRESS"
 echo "OK - IPv4 leaves through $EXPECTED_IP"
+
+# --- 8. disconnect when the Mac changes network ---------------------------
+# Someone who armed the kill switch chose blocked traffic over a direct
+# connection, so leaving the network keeps the block instead.
+if [ "$GUARD_ARMED" = 1 ]; then
+  echo "network watch: off while the kill switch is armed"
+else
+  start_netwatch "$PHYS_IFACE" "$GW" || true
+fi
 # The widget exists for the tunnel: show it only once the tunnel is proven up.
 [ -d "$HOME/Applications/VPNWidget.app" ] && open "$HOME/Applications/VPNWidget.app" 2>/dev/null || true
 

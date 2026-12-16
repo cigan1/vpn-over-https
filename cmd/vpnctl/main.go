@@ -11,11 +11,15 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net/netip"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/cigan1/vpn-over-https/internal/config"
@@ -23,6 +27,7 @@ import (
 	"github.com/cigan1/vpn-over-https/internal/doctor"
 	"github.com/cigan1/vpn-over-https/internal/leakguard"
 	"github.com/cigan1/vpn-over-https/internal/lifecycle"
+	"github.com/cigan1/vpn-over-https/internal/netwatch"
 	"github.com/cigan1/vpn-over-https/internal/status"
 	"github.com/cigan1/vpn-over-https/internal/teardown"
 	"github.com/cigan1/vpn-over-https/internal/wgstat"
@@ -43,6 +48,8 @@ func main() {
 		err = cmdDNS(os.Args[2:])
 	case "teardown":
 		err = cmdTeardown(os.Args[2:])
+	case "netwatch":
+		err = cmdNetwatch(os.Args[2:])
 	case "status":
 		err = cmdStatus(os.Args[2:])
 	case "record":
@@ -93,6 +100,7 @@ Usage:
   vpnctl dns save --out FILE --service NAME [--service NAME ...]
   vpnctl dns restore --in FILE [--verify]
   vpnctl teardown --state DIR [--iface NAME] [--config PATH] [--endpoint IP]
+  vpnctl netwatch --state DIR --endpoint IP --iface NAME --gateway IP [--interval 2s]
   vpnctl wgstat --iface NAME
   vpnctl version
 `)
@@ -260,6 +268,133 @@ func cmdTeardown(args []string) error {
 		fmt.Printf("%s  # %s\n", line, s.Why)
 	}
 	return nil
+}
+
+var ifaceRE = regexp.MustCompile(`^[a-z]+[0-9]+$`)
+
+func isIPv4(s string) bool {
+	a, err := netip.ParseAddr(s)
+	return err == nil && a.Is4()
+}
+
+// cmdNetwatch disconnects the VPN once the Mac leaves the network the tunnel
+// was built on. Left up, the tunnel's routes outlive that network and send
+// every packet into a transport that can no longer reach the server.
+// vpn-up.sh starts it in the background after the tunnel is proven, and
+// vpn-down.sh stops it.
+func cmdNetwatch(args []string) error {
+	fs := flag.NewFlagSet("netwatch", flag.ContinueOnError)
+	stateDir := fs.String("state", "", "client state directory holding wstunnel.pid and netwatch.pid")
+	endpoint := fs.String("endpoint", "", "VPN server IPv4, pinned to the physical gateway")
+	iface := fs.String("iface", "", "physical interface the tunnel was built on")
+	gateway := fs.String("gateway", "", "physical gateway the tunnel was built on")
+	interval := fs.Duration("interval", 2*time.Second, "time between readings")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *stateDir == "" || !ifaceRE.MatchString(*iface) || !isIPv4(*endpoint) || !isIPv4(*gateway) || *interval <= 0 {
+		return fmt.Errorf("netwatch needs --state, --iface, and IPv4 addresses for --endpoint and --gateway")
+	}
+	if err := lifecycle.RequireRoot("netwatch", os.Geteuid()); err != nil {
+		return err
+	}
+	down, err := lifecycle.ScriptPath("vpn-down.sh")
+	if err != nil {
+		return err
+	}
+	// The terminal that ran vpn-up.sh may be closed; the watch must outlive it.
+	signal.Ignore(syscall.SIGHUP)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+
+	logf := func(format string, a ...any) {
+		fmt.Printf("%s %s\n", time.Now().UTC().Format(time.RFC3339), fmt.Sprintf(format, a...))
+	}
+	pidFile := filepath.Join(*stateDir, "netwatch.pid")
+	self := strconv.Itoa(os.Getpid())
+	// The watch starts right after vpn-up.sh proved egress, so the addresses
+	// on the interface now are the ones the transport connected from.
+	base := netwatch.Path{Route: netwatch.Route{Iface: *iface, Gateway: *gateway},
+		Addrs: netwatch.InterfaceAddrs(*iface)}
+	w := netwatch.Watcher{
+		Base:     base,
+		Interval: *interval,
+		Confirm:  3,
+		Sample: func(ctx context.Context) netwatch.Sample {
+			return netwatch.Sample{Default: routeGet(ctx, "default"), Endpoint: routeGet(ctx, *endpoint),
+				Addrs: netwatch.InterfaceAddrs(*iface)}
+		},
+		// The session is this watcher's while the transport's pidfile exists
+		// and the watch pidfile still names this process.
+		Active: func(context.Context) bool {
+			if _, err := os.Stat(filepath.Join(*stateDir, "wstunnel.pid")); err != nil {
+				return false
+			}
+			b, err := os.ReadFile(pidFile)
+			return err == nil && strings.TrimSpace(string(b)) == self
+		},
+		Log: func(v netwatch.Verdict, why string) { logf("%s %s", v, why) },
+	}
+	if len(base.Addrs) == 0 {
+		logf("warning: no IPv4 address on %s; watching the routes only", *iface)
+	}
+	logf("watching: the tunnel was built on %s from %v", base.Route, base.Addrs)
+	why := w.Wait(ctx)
+	if why == "" {
+		logf("stopped: the session ended")
+		return nil
+	}
+	logf("disconnecting: %s", why)
+
+	// vpn-down.sh stops the watcher its pidfile names. Give up the pidfile
+	// first, so the script does not stop the process waiting for it.
+	if err := os.Remove(pidFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	cmd := exec.Command("/bin/sh", down)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	cmd.Env = append(os.Environ(), "PATH=/usr/bin:/bin:/usr/sbin:/sbin")
+	runErr := cmd.Run()
+	if runErr != nil {
+		logf("vpn-down.sh: %v", runErr)
+	} else {
+		logf("disconnected")
+	}
+	notifyDisconnected(runErr == nil, filepath.Join(filepath.Dir(down), "vpn-up.sh"),
+		filepath.Join(*stateDir, "netwatch.log"))
+	return runErr
+}
+
+func routeGet(ctx context.Context, target string) netwatch.Route {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "/sbin/route", "-n", "get", target).Output()
+	if err != nil {
+		return netwatch.Route{}
+	}
+	return netwatch.ParseRoute(string(out))
+}
+
+// notifyDisconnected tells the user, who is probably not watching a terminal,
+// that traffic now leaves without the tunnel. Best effort: a missing
+// notification must not change the outcome.
+func notifyDisconnected(clean bool, upScript, logPath string) {
+	// Name the script, not `vpnctl up`: the PATH symlink is optional.
+	msg := "Your network changed, so the VPN disconnected. Traffic now goes out directly. Reconnect with: sudo " + upScript
+	if !clean {
+		msg = "Your network changed and the VPN disconnected, but the connection check failed. Details: " + logPath
+	}
+	quote := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace
+	argv := []string{"/usr/bin/osascript", "-e",
+		`display notification "` + quote(msg) + `" with title "VPN disconnected"`}
+	// Notifications belong to the user's session: post as the user who ran
+	// sudo, not as root.
+	if uid := os.Getenv("SUDO_UID"); uid != "" && strings.Trim(uid, "0123456789") == "" {
+		argv = append([]string{"/bin/launchctl", "asuser", uid, "/usr/bin/sudo", "-u", "#" + uid}, argv...)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = exec.CommandContext(ctx, argv[0], argv[1:]...).Run()
 }
 
 func cmdWgstat(args []string) error {
