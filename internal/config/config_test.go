@@ -229,3 +229,60 @@ func TestSubnetThatIsNot24IsRejected(t *testing.T) {
 		t.Error("expected an error for a /16 subnet")
 	}
 }
+
+// SC-028-a: the profile sets Table = off, so wg-quick adds no routes and its
+// route monitor never re-adds the endpoint's host route. With a 127.0.0.1
+// endpoint that route sent loopback to the Wi-Fi gateway after every network
+// change. The PostUp that re-pointed 127.0.0.1 at lo0 once is no longer needed.
+func TestClientProfileLeavesRoutesToTheClient(t *testing.T) {
+	c := cfg()
+	p, _, err := c.AddEnrolment(newGen(), "macbook", time.Unix(0, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := c.RenderClientProfile(p, "privA", "serverPub")
+	iface := out[:strings.Index(out, "[Peer]")]
+	if !strings.Contains(iface, "\nTable = off\n") {
+		t.Errorf("[Interface] does not set Table = off:\n%s", out)
+	}
+	for _, gone := range []string{"PostUp", "PostDown", "lo0"} {
+		if strings.Contains(out, gone) {
+			t.Errorf("profile still carries %q:\n%s", gone, out)
+		}
+	}
+	if err := CheckClientProfile(out); err != nil {
+		t.Errorf("the rendered profile fails the client's own check: %v", err)
+	}
+}
+
+// SC-028-b: the check reads Table the way wg-quick does: in [Interface]
+// only, the key in any case, comments stripped, the last line winning, and
+// the value exactly "off".
+func TestProfileCheckReadsTableLikeWgQuick(t *testing.T) {
+	const peer = "\n[Peer]\nEndpoint = 127.0.0.1:51820\n"
+	for _, tc := range []struct {
+		name, profile string
+		ok            bool
+	}{
+		{"set", "[Interface]\nTable = off\n" + peer, true},
+		{"spacing and key case", "[Interface]\n  table=off  \n" + peer, true},
+		{"trailing comment", "[Interface]\nTable = off # routes are vpn-up.sh's\n" + peer, true},
+		{"section case", "[interface]\nTable = off\n" + peer, true},
+		{"missing", "[Interface]\nMTU = 1280\n" + peer, false},
+		{"auto", "[Interface]\nTable = auto\n" + peer, false},
+		{"value case", "[Interface]\nTable = Off\n" + peer, false},
+		{"commented out", "[Interface]\n# Table = off\n" + peer, false},
+		{"in [Peer]", "[Interface]\nMTU = 1280\n" + peer + "Table = off\n", false},
+		{"overridden", "[Interface]\nTable = off\nTable = main\n" + peer, false},
+		{"set last", "[Interface]\nTable = main\nTable = off\n" + peer, true},
+		{"empty", "", false},
+	} {
+		err := CheckClientProfile(tc.profile)
+		if (err == nil) != tc.ok {
+			t.Errorf("%s: CheckClientProfile = %v, want ok=%v", tc.name, err, tc.ok)
+		}
+		if err != nil && !strings.Contains(err.Error(), "Table = off") {
+			t.Errorf("%s: error %q does not say what to add", tc.name, err)
+		}
+	}
+}

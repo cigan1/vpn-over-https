@@ -28,6 +28,11 @@ TUNNEL_DNS="${TUNNEL_DNS:-$(config_get TUNNEL_DNS)}"
 TUNNEL_DNS="${TUNNEL_DNS:-1.1.1.1}"
 WG=/opt/homebrew/bin/wg
 WG_QUICK=/opt/homebrew/bin/wg-quick
+# wg-quick needs bash 4. Its "#!/usr/bin/env bash" finds macOS's bash 3.2
+# under any PATH without /opt/homebrew/bin, such as the one the network watch
+# gives vpn-down.sh, and it then exits before doing anything. Always run it
+# through Homebrew's bash, which wireguard-tools installs.
+WG_BASH=/opt/homebrew/bin/bash
 WSTUNNEL=/opt/homebrew/bin/wstunnel
 VPNCTL="$VPN_DIR/bin/vpnctl"
 ROUTE="${ROUTE:-/sbin/route}"
@@ -229,7 +234,7 @@ teardown_now() {
     rm -f "$IPV6_SNAPSHOT"
   else
     echo "warning: $VPNCTL missing, using the built-in teardown" >&2
-    "$WG_QUICK" down "$CONF" 2>/dev/null || true
+    "$WG_BASH" "$WG_QUICK" down "$CONF" || true
     /sbin/route -n delete -inet 0.0.0.0/1 2>/dev/null || true
     /sbin/route -n delete -inet 128.0.0.0/1 2>/dev/null || true
     /sbin/route -n delete -inet "$EXPECTED_IP" 2>/dev/null || true
@@ -246,6 +251,21 @@ teardown_now() {
 flush_dns() {
   dscacheutil -flushcache 2>/dev/null || true
   killall -HUP mDNSResponder 2>/dev/null || true
+}
+
+# route_into_tunnel IFACE sends all IPv4 into the tunnel with two /1 routes,
+# which win over the default route without replacing it. The profile sets
+# Table = off, so wg-quick adds no routes of its own. Left to wg-quick, the
+# routes came with a route monitor that re-added a host route for the
+# endpoint, 127.0.0.1, through the current gateway whenever the gateway
+# changed, sending loopback to the Wi-Fi router. A /1 left by an earlier
+# session is replaced, not treated as a conflict: the teardown removes both
+# unconditionally, so they are always ours.
+route_into_tunnel() {
+  for net in 0.0.0.0/1 128.0.0.0/1; do
+    "$ROUTE" -n delete -inet "$net" >/dev/null 2>&1 || true
+    "$ROUTE" -n add -inet "$net" -interface "$1" >/dev/null || return 1
+  done
 }
 
 # set_tunnel_dns points every service at the resolver carried by the tunnel.

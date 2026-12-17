@@ -6,18 +6,20 @@
 # clients long after the tunnel is healthy. The client scripts point the resolver
 # at the tunnel once traffic is proven and flush the cache.
 #
-# Replace <client-private-key>, <server-public-key> and <server-ip>.
+# Replace <client-private-key> and <server-public-key>.
 #
-# PostUp only re-points loopback at lo0. vpn-up.sh routes <server-ip> through
-# the gateway it captured before the default route moved, and checks that route
-# again once wg-quick has run.
+# Table = off keeps wg-quick out of routing, and vpn-up.sh refuses a profile
+# without it. vpn-up.sh routes the server through the gateway it captured
+# before the default route moved, then adds the two /1 routes that carry
+# everything else into the tunnel. When wg-quick managed routes, its route
+# monitor re-added a host route for the 127.0.0.1 endpoint through the current
+# gateway after every network change, and loopback stopped working.
 
 [Interface]
 PrivateKey = <client-private-key>
 Address = 10.66.0.2/32
 MTU = 1280
-PostUp = /sbin/route -n delete -inet 127.0.0.1 2>/dev/null || true; /sbin/route -n add -inet 127.0.0.1 -interface lo0
-PostDown = /sbin/route -n delete -inet 127.0.0.1 2>/dev/null || true; /sbin/route -n delete -inet <server-ip> 2>/dev/null || true
+Table = off
 
 [Peer]
 PublicKey = <server-public-key>

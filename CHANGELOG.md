@@ -8,6 +8,18 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Losing Wi-Fi while connected no longer breaks loopback. wg-quick's route
+  monitor used to add a host route for the WireGuard endpoint, `127.0.0.1`,
+  through each new gateway, so after a network change nothing on the Mac could
+  reach localhost until the route was deleted with `route -n delete -host
+  127.0.0.1 <gateway>`. The profile now sets `Table = off` and `vpn-up.sh` adds
+  the tunnel routes itself, so the monitor never touches routes.
+- The network watch's disconnect now stops WireGuard. Under the watch's PATH,
+  `wg-quick down` ran on macOS's bash 3.2 and exited at once, its error
+  discarded, which left wireguard-go and the route monitor running after a
+  teardown that logged `disconnected`. wg-quick now always runs through
+  `/opt/homebrew/bin/bash`, and the teardown checks that the interface and the
+  monitor are gone and names whichever one is still running.
 - Switching Wi-Fi networks no longer leaves the Mac offline behind a dead
   tunnel. `vpn-up.sh` starts a network watch that disconnects the VPN, restores
   the host and posts a notification once the Mac is on another network,
@@ -21,8 +33,17 @@ All notable changes to this project are documented here. The format follows
 - The human-readable transfer parser rejects `NaN`, `Inf`, negative and
   overflowing byte counts instead of returning an arbitrary number.
 
+### Changed
+
+- `vpn-up.sh` refuses a WireGuard profile without `Table = off` under
+  `[Interface]`, before it changes anything on the host. Add that line to an
+  existing `macbook.conf`; its `127.0.0.1` `PostUp` and `PostDown` commands can
+  go. `vpnctl profile check --config PATH` runs the same check.
+
 ### Added
 
+- `vpnctl wgdown`, the teardown step that stops WireGuard and wg-quick's route
+  monitor and fails if either survives.
 - `vpnctl netwatch`, the network watch that `vpn-up.sh` starts.
 - Go fuzz targets for the WireGuard status parsers.
 - README install steps for the client scripts and the CLI, and status badges.

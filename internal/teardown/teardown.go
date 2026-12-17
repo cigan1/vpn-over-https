@@ -8,7 +8,11 @@
 // class of bug testable.
 package teardown
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/cigan1/vpn-over-https/internal/wgdown"
+)
 
 // Input is everything the plan may need. Empty fields are expected: a host
 // that lost its tunnel is exactly the case where detection failed.
@@ -22,8 +26,14 @@ type Input struct {
 	// Pid is the transport process; zero means nothing to stop.
 	Pid     int
 	PidFile string
-	// WgQuick is the absolute wg-quick path. sudo does not keep /opt/homebrew/bin.
+	// Vpnctl is this binary's path. The plan stops WireGuard with
+	// `vpnctl wgdown`, which checks that the tunnel really went away.
+	Vpnctl string
+	// WgQuick and Bash are used only when Vpnctl is empty. wg-quick needs
+	// bash 4, and its "#!/usr/bin/env bash" finds macOS's bash 3.2 under any
+	// PATH without /opt/homebrew/bin, so the plan names the interpreter.
 	WgQuick string
+	Bash    string
 	DNS     []DNSState
 	IPv6    []IPv6State
 }
@@ -46,7 +56,11 @@ type Step struct {
 	Argv          []string
 	Shell         string
 	IgnoreFailure bool
-	Why           string
+	// ShowErrors keeps stderr for a step whose failure is ignored. Steps
+	// that are expected to fail, such as deleting a route that is already
+	// gone, are silenced.
+	ShowErrors bool
+	Why        string
 }
 
 // TunnelResolver is the resolver the tunnel config installs. A snapshot that
@@ -72,17 +86,13 @@ func restoreServers(servers []string) []string {
 // first, because that is what restores IPv4; host state is restored after.
 func Plan(in Input) []Step {
 	var steps []Step
-	wgQuick := in.WgQuick
-	if wgQuick == "" {
-		wgQuick = "/opt/homebrew/bin/wg-quick"
-	}
-
+	// WireGuard goes first and its step blocks until the interface and
+	// wg-quick's route monitor are gone. While the monitor lives, a change
+	// of gateway re-adds the endpoint's host route, which for a 127.0.0.1
+	// endpoint sends loopback to the gateway. The loopback repair below must
+	// come after it.
 	if in.ConfigPath != "" {
-		steps = append(steps, Step{
-			Argv:          []string{wgQuick, "down", in.ConfigPath},
-			IgnoreFailure: true,
-			Why:           "best-effort interface teardown",
-		})
+		steps = append(steps, stopWireGuard(in))
 	}
 	// Unconditional. These two routes are what blackhole IPv4 when left behind.
 	for _, r := range []string{"0.0.0.0/1", "128.0.0.0/1"} {
@@ -149,6 +159,54 @@ func Plan(in Input) []Step {
 	}
 
 	return steps
+}
+
+func stopWireGuard(in Input) Step {
+	if in.Vpnctl != "" {
+		argv := []string{in.Vpnctl, "wgdown", "--config", in.ConfigPath}
+		if in.Interface != "" {
+			argv = append(argv, "--iface", in.Interface)
+		}
+		return Step{
+			Argv:          argv,
+			IgnoreFailure: true,
+			ShowErrors:    true,
+			Why:           "stop WireGuard and wg-quick's route monitor, and say if either survives",
+		}
+	}
+	bash, wgQuick := in.Bash, in.WgQuick
+	if bash == "" {
+		bash = wgdown.DefaultBash
+	}
+	if wgQuick == "" {
+		wgQuick = wgdown.DefaultWgQuick
+	}
+	return Step{
+		Argv:          []string{bash, wgQuick, "down", in.ConfigPath},
+		IgnoreFailure: true,
+		ShowErrors:    true,
+		Why:           "best-effort interface teardown",
+	}
+}
+
+// Render writes the plan as the shell that lib.sh evals, one step per line,
+// each with its reason as a comment.
+func Render(steps []Step) string {
+	var b strings.Builder
+	for _, s := range steps {
+		line := s.Shell
+		if line == "" {
+			line = ShellJoin(s.Argv)
+		}
+		switch {
+		case s.Shell != "" || (s.IgnoreFailure && s.ShowErrors):
+			line += " || true"
+		case s.IgnoreFailure:
+			line += " 2>/dev/null || true"
+		}
+		b.WriteString(line + "  # " + s.Why + "\n")
+	}
+	return b.String()
 }
 
 func itoa(n int) string {

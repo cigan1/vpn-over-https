@@ -35,14 +35,19 @@ func (c Config) RenderServerWireGuard(privateKey string) string {
 //
 // There is deliberately no DNS line: wg-quick applies DNS during `up`, before
 // the handshake can carry a packet, and macOS caches the resulting failures.
+//
+// Table = off keeps wg-quick out of routing; vpn-up.sh adds the tunnel's
+// routes itself. Left to wg-quick, the routes come with a route monitor that
+// re-adds a host route for the endpoint, 127.0.0.1, through the current
+// gateway whenever the gateway changes, so every network change sent loopback
+// to the Wi-Fi router.
 func (c Config) RenderClientProfile(peer Peer, privateKey, serverPublicKey string) string {
 	var b strings.Builder
 	b.WriteString("[Interface]\n")
 	fmt.Fprintf(&b, "PrivateKey = %s\n", privateKey)
 	fmt.Fprintf(&b, "Address = %s\n", peer.Address)
 	fmt.Fprintf(&b, "MTU = %d\n", c.MTU)
-	b.WriteString("PostUp = /sbin/route -n delete -inet 127.0.0.1 2>/dev/null || true; /sbin/route -n add -inet 127.0.0.1 -interface lo0\n")
-	b.WriteString("PostDown = /sbin/route -n delete -inet 127.0.0.1 2>/dev/null || true\n")
+	b.WriteString("Table = off\n")
 	b.WriteString("\n[Peer]\n")
 	fmt.Fprintf(&b, "PublicKey = %s\n", serverPublicKey)
 	b.WriteString("AllowedIPs = 0.0.0.0/0\n")
@@ -79,4 +84,33 @@ func (c Config) RenderCaddyfile(acmeEmail string) string {
 // material: transcripts, scrollback and logs are not a place for a private key.
 func Summary(p Peer, profilePath string) string {
 	return fmt.Sprintf("peer %s enrolled at %s\nprofile: %s (mode 0600)\n", p.Name, p.Address, profilePath)
+}
+
+// CheckClientProfile returns an error unless a wg-quick profile sets
+// Table = off, read the way wg-quick reads it: only in [Interface], with the
+// key in any case, comments stripped, the last Table line winning, and the
+// value exactly "off".
+func CheckClientProfile(profile string) error {
+	var table string
+	inInterface := false
+	for _, line := range strings.Split(profile, "\n") {
+		line, _, _ = strings.Cut(line, "#")
+		key, value, _ := strings.Cut(line, "=")
+		key = strings.TrimSpace(key)
+		switch {
+		case strings.HasPrefix(key, "["):
+			inInterface = strings.EqualFold(key, "[Interface]")
+		case inInterface && strings.EqualFold(key, "Table"):
+			table = strings.TrimSpace(value)
+		}
+	}
+	if table == "off" {
+		return nil
+	}
+	return fmt.Errorf("the profile lets wg-quick manage routes. Add this line under [Interface]:\n" +
+		"    Table = off\n" +
+		"wg-quick then adds no routes, and its route monitor cannot send 127.0.0.1 to the\n" +
+		"Wi-Fi gateway after a network change. vpn-up.sh adds the tunnel routes itself,\n" +
+		"and the 127.0.0.1 PostUp and PostDown commands are no longer needed\n" +
+		"(see client/macbook.conf.example)")
 }

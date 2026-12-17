@@ -98,10 +98,20 @@ Four design notes that are not obvious and cost real debugging time:
   silently returns 404 to `wstunnel`'s upgrade.
 - `wg-quick` sets DNS on every network service and does not restore it on `wg-quick down`;
   three services were left on `1.1.1.1` after a verified run. Do not hand DNS to `wg-quick`.
-- `wg-quick` adds a host route for the WireGuard endpoint. With a loopback endpoint that
-  route points at the LAN gateway, and with catch-all `AllowedIPs` the tunnel's own TCP
-  transport then loops and times out. The client must re-point `127.0.0.1` at `lo0` and pin
-  the server IP to the physical gateway captured before the default route changes.
+- Keep `wg-quick` out of routing. It adds a host route for the WireGuard endpoint, and with
+  a loopback endpoint that route sends `127.0.0.1` to the LAN gateway. It also starts a route
+  monitor that adds the route again through the new gateway each time the gateway changes.
+  A `PostUp` that re-points `127.0.0.1` at `lo0` therefore lasts until the first network
+  change; on 2026-12-16 loopback stayed broken after a Wi-Fi switch until the route was
+  deleted by hand. The profile sets `Table = off`, and `vpn-up.sh` refuses one without it.
+  `vpn-up.sh` pins the server IP to the physical gateway captured before the routes change,
+  then adds `0.0.0.0/1` and `128.0.0.0/1` on the tunnel interface itself.
+- `wg-quick` needs bash 4. Its `#!/usr/bin/env bash` finds macOS's bash 3.2 under any PATH
+  without `/opt/homebrew/bin`, and the network watch runs `vpn-down.sh` with such a PATH.
+  `wg-quick down` exited at once, its error went to `/dev/null`, and wireguard-go and the
+  route monitor kept running after a teardown that logged `disconnected`. The scripts run
+  wg-quick through `/opt/homebrew/bin/bash`. The teardown's `vpnctl wgdown` step then checks
+  that the interface and the monitor are gone, and names whichever one is still running.
 
 ## Quickstart
 
@@ -170,13 +180,13 @@ wstunnel client --tls-verify-certificate \
 ```
 
 The profile needs these lines, which [`client/macbook.conf.example`](client/macbook.conf.example)
-documents — note the absence of `DNS`:
+documents. It has no `DNS` line, and `vpn-up.sh` will not start without `Table = off`:
 
 ```ini
 [Interface]
 Address = 10.66.0.2/32
 MTU = 1280
-PostUp = /sbin/route -n delete -inet 127.0.0.1 2>/dev/null || true; /sbin/route -n add -inet 127.0.0.1 -interface lo0
+Table = off
 
 [Peer]
 PublicKey = <server public key>
