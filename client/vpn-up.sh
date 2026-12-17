@@ -31,6 +31,9 @@ fi
 valid_ipv4 "$EXPECTED_IP" && valid_ipv4 "$TUNNEL_DNS" &&
   [ "$EXPECTED_IP" != "$TUNNEL_DNS" ] || die "EXPECTED_IP and TUNNEL_DNS must be distinct IPv4 addresses"
 [ -x "$VPNCTL" ] || die "$VPNCTL missing; cannot snapshot and restore DNS"
+# Refuse a profile that leaves routing to wg-quick before anything on the host
+# changes. See route_into_tunnel in lib.sh for what that cost.
+"$VPNCTL" profile check --config "$CONF" || exit 1
 mkdir -p "$STATE_DIR"
 rm -f "$STATE_DIR/wgstat.debug"
 # Publish the deployment identity for the widget, which runs unprivileged.
@@ -146,12 +149,15 @@ else
 fi
 
 # --- 4. wireguard ----------------------------------------------------------
-"$WG_QUICK" up "$CONF" || { teardown_now; die "wg-quick up failed"; }
+"$WG_BASH" "$WG_QUICK" up "$CONF" || { teardown_now; die "wg-quick up failed"; }
 # Check the endpoint route after PostUp has run and repair it if a hook moved it.
 pin_endpoint "$GW" "$EXPECTED_IP" || { teardown_now; die "could not pin $EXPECTED_IP to $GW"; }
 
 IFACE=$(vpn_iface) || { teardown_now; die "tunnel interface not found"; }
 echo "tunnel interface: $IFACE"
+# The endpoint is already pinned to the physical gateway, so the transport's
+# own connection stays outside the tunnel once these routes exist.
+route_into_tunnel "$IFACE" || { teardown_now; die "could not route IPv4 into $IFACE"; }
 
 # --- 5. prove it -----------------------------------------------------------
 # The byte counter is a hint; the egress address is the promise. Waiting on the

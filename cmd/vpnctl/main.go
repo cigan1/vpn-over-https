@@ -30,6 +30,7 @@ import (
 	"github.com/cigan1/vpn-over-https/internal/netwatch"
 	"github.com/cigan1/vpn-over-https/internal/status"
 	"github.com/cigan1/vpn-over-https/internal/teardown"
+	"github.com/cigan1/vpn-over-https/internal/wgdown"
 	"github.com/cigan1/vpn-over-https/internal/wgstat"
 )
 
@@ -50,6 +51,10 @@ func main() {
 		err = cmdTeardown(os.Args[2:])
 	case "netwatch":
 		err = cmdNetwatch(os.Args[2:])
+	case "wgdown":
+		err = cmdWgdown(os.Args[2:])
+	case "profile":
+		err = cmdProfile(os.Args[2:])
 	case "status":
 		err = cmdStatus(os.Args[2:])
 	case "record":
@@ -101,6 +106,8 @@ Usage:
   vpnctl dns restore --in FILE [--verify]
   vpnctl teardown --state DIR [--iface NAME] [--config PATH] [--endpoint IP]
   vpnctl netwatch --state DIR --endpoint IP --iface NAME --gateway IP [--interval 2s]
+  vpnctl wgdown --config PATH [--iface NAME]
+  vpnctl profile check --config PATH
   vpnctl wgstat --iface NAME
   vpnctl version
 `)
@@ -234,6 +241,9 @@ func cmdTeardown(args []string) error {
 		ConfigPath: *config,
 		EndpointIP: *endpoint,
 	}
+	if self, err := os.Executable(); err == nil {
+		in.Vpnctl = self
+	}
 	if st, err := dnsstate.Load(filepath.Join(*stateDir, "dns.json")); err == nil {
 		for _, svc := range st.Services {
 			in.DNS = append(in.DNS, teardown.DNSState{Service: svc.Name, Servers: svc.Servers})
@@ -256,16 +266,47 @@ func cmdTeardown(args []string) error {
 			in.Pid = n
 		}
 	}
-	for _, s := range teardown.Plan(in) {
-		if s.Shell != "" {
-			fmt.Printf("%s || true  # %s\n", s.Shell, s.Why)
-			continue
-		}
-		line := teardown.ShellJoin(s.Argv)
-		if s.IgnoreFailure {
-			line += " 2>/dev/null || true"
-		}
-		fmt.Printf("%s  # %s\n", line, s.Why)
+	fmt.Print(teardown.Render(teardown.Plan(in)))
+	return nil
+}
+
+// cmdWgdown stops the tunnel a wg-quick profile started and fails, naming
+// what survived, unless the interface and wg-quick's route monitor are gone.
+func cmdWgdown(args []string) error {
+	fs := flag.NewFlagSet("wgdown", flag.ContinueOnError)
+	config := fs.String("config", "", "wg-quick profile the tunnel was started from")
+	iface := fs.String("iface", "", "tunnel interface if known")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *config == "" {
+		return fmt.Errorf("wgdown needs --config")
+	}
+	if err := lifecycle.RequireRoot("wgdown", os.Geteuid()); err != nil {
+		return err
+	}
+	return wgdown.Stop(wgdown.System(os.Stderr), *config, *iface)
+}
+
+// cmdProfile checks a client profile before vpn-up.sh changes anything.
+func cmdProfile(args []string) error {
+	if len(args) == 0 || args[0] != "check" {
+		return fmt.Errorf("profile needs check")
+	}
+	fs := flag.NewFlagSet("profile check", flag.ContinueOnError)
+	path := fs.String("config", "", "wg-quick profile")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	if *path == "" {
+		return fmt.Errorf("profile check needs --config")
+	}
+	b, err := os.ReadFile(*path)
+	if err != nil {
+		return err
+	}
+	if err := config.CheckClientProfile(string(b)); err != nil {
+		return fmt.Errorf("%s: %w", *path, err)
 	}
 	return nil
 }
